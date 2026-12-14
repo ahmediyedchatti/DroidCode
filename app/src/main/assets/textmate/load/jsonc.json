@@ -1,0 +1,1 @@
+{"languages": [{"name": "jsonc", "scopeName": "source.json.comments", "grammar": "textmate/grammars/jsonc.json", "languageConfiguration": "textmate/configs/json.json"}]}

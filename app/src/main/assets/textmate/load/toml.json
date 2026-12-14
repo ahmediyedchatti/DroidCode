@@ -1,0 +1,1 @@
+{"languages": [{"name": "toml", "scopeName": "source.toml", "grammar": "textmate/grammars/toml.json", "languageConfiguration": "textmate/configs/hash.json"}]}

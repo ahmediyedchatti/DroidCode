@@ -1,0 +1,1 @@
+{"languages": [{"name": "nix", "scopeName": "source.nix", "grammar": "textmate/grammars/nix.json", "languageConfiguration": "textmate/configs/hash.json"}]}

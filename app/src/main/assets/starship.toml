@@ -1,0 +1,34 @@
+# DroidCode terminal prompt. Edit ~/.config/starship.toml inside Linux to change yours.
+add_newline = true
+command_timeout = 1000
+format = "$username$directory$git_branch$git_status$cmd_duration$character"
+
+[username]
+show_always = true
+style_user = "bold #4ec9b0"
+style_root = "bold #f44747"
+format = "[$user]($style) "
+
+[directory]
+style = "bold #569cd6"
+format = "[$path]($style) "
+truncation_length = 3
+truncate_to_repo = false
+
+[git_branch]
+symbol = " "
+style = "#c586c0"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "#ce9178"
+format = '([\[$all_status$ahead_behind\]]($style) )'
+
+[cmd_duration]
+min_time = 2000
+style = "#dcdcaa"
+format = "[$duration]($style) "
+
+[character]
+success_symbol = "[❯](bold #6a9955)"
+error_symbol = "[❯](bold #f44747)"

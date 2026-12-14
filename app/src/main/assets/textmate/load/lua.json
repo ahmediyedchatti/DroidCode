@@ -1,0 +1,1 @@
+{"languages": [{"name": "c", "scopeName": "source.c", "grammar": "textmate/grammars/c.json", "languageConfiguration": "textmate/configs/clike.json"}, {"name": "lua", "scopeName": "source.lua", "grammar": "textmate/grammars/lua.json", "languageConfiguration": "textmate/configs/lua.json"}]}

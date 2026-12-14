@@ -1,0 +1,1 @@
+{"languages": [{"name": "docker", "scopeName": "source.dockerfile", "grammar": "textmate/grammars/docker.json", "languageConfiguration": "textmate/configs/hash.json"}]}
