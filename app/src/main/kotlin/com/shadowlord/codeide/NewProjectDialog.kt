@@ -178,7 +178,7 @@ class NewProjectDialog(
         option.isChecked = false
         val plan = t.plan("x", false)
         note.text = buildString {
-            if (t.heavy) append("A big framework: the install and the first build can take a long time on a phone and need a few hundred MB. ")
+            if (t.heavy) append("A big framework: the install and the first build can take a long time on a phone and need a lot of storage. ")
             append(
                 when {
                     !plan.createsFolder -> "Made by the framework's own generator in the terminal, so it needs internet."

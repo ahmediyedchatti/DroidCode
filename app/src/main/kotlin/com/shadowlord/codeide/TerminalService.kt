@@ -26,9 +26,7 @@ class TerminalService : Service() {
     }
 
     private fun exit() {
-        val session = Sessions.main
-        Sessions.main = null // tells the terminal not to start a new shell
-        session?.finishIfRunning()
+        Sessions.clearAll()
         (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).appTasks.forEach { it.finishAndRemoveTask() }
         stopForeground(true)
         stopSelf()

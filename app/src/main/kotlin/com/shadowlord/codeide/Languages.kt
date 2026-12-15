@@ -42,7 +42,15 @@ object Languages {
         mapOf("apt" to "default-jdk-headless", "apk" to "openjdk21", "pacman" to "jdk-openjdk",
             "dnf" to "java-latest-openjdk-devel", "zypper" to "java-21-openjdk-devel")
     )
+    val JDTLS = Toolchain("Eclipse JDT Language Server (Java LSP)", listOf("/opt/jdtls/bin/jdtls", "/opt/jdtls/plugins/org.eclipse.equinox.launcher_*.jar")) { _, pm ->
+        (JAVA.install("", pm) ?: "") + "\n" + pkg(pm, "curl ca-certificates tar python3") + "\n" +
+            """rm -rf /opt/jdtls && mkdir -p /opt/jdtls
+curl -fL https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz -o /tmp/jdtls.tar.gz
+tar -xzf /tmp/jdtls.tar.gz -C /opt/jdtls
+rm /tmp/jdtls.tar.gz"""
+    }
     val MAVEN = packages("Maven", listOf("/usr/bin/mvn"), all("maven"))
+
     val PYTHON = packages(
         "Python", listOf("/usr/bin/python3"),
         mapOf("apt" to "python3", "apk" to "python3", "pacman" to "python", "dnf" to "python3", "zypper" to "python3")
@@ -52,16 +60,31 @@ object Languages {
         mapOf("apt" to "python3 python3-venv", "apk" to "python3 py3-pip", "pacman" to "python",
             "dnf" to "python3 python3-pip", "zypper" to "python3 python3-pip")
     )
+    val PYLSP = packages(
+        "Python Language Server (pylsp)", listOf("/usr/local/bin/pylsp", "/usr/bin/pylsp"),
+        mapOf("apt" to "python3-lsp-server", "apk" to "py3-lsp-server", "pacman" to "python-lsp-server")
+    )
+
     val CC = packages(
         "C/C++ compiler", listOf("/usr/bin/g++"),
         mapOf("apt" to "build-essential", "apk" to "build-base", "pacman" to "base-devel",
             "dnf" to "gcc gcc-c++ make", "zypper" to "gcc gcc-c++ make")
     )
+    val CLANGD = packages(
+        "Clangd C/C++ LSP", listOf("/usr/bin/clangd", "/usr/local/bin/clangd"),
+        mapOf("apt" to "clangd", "apk" to "clang-extra-tools", "pacman" to "clang", "dnf" to "clang-tools-extra")
+    )
+
     val RUBY = packages("Ruby", listOf("/usr/bin/ruby"), all("ruby"))
+    val SOLARGRAPH = Toolchain("Solargraph Ruby LSP", listOf("/usr/local/bin/solargraph", "/usr/bin/solargraph")) { _, pm ->
+        (RUBY.install("", pm) ?: "") + "\ngem install --no-document -n /usr/local/bin solargraph"
+    }
+
     val PHP = packages(
         "PHP", listOf("/usr/bin/php"),
         mapOf("apt" to "php-cli", "pacman" to "php", "dnf" to "php-cli", "zypper" to "php8")
     )
+
     val LUA = packages(
         "Lua", listOf("/usr/bin/lua5.4", "/usr/bin/lua"),
         mapOf("apt" to "lua5.4", "apk" to "lua5.4", "pacman" to "lua", "dnf" to "lua", "zypper" to "lua54")
@@ -79,12 +102,16 @@ tar -xJf "/tmp/${'$'}file" -C /opt/node --strip-components=1
 ln -sf /opt/node/bin/node /opt/node/bin/npm /opt/node/bin/npx /usr/local/bin/
 rm "/tmp/${'$'}file" /tmp/node.sums"""
     }
+    val TSSERVER = Toolchain("JS/TS Language Server", listOf("/usr/local/bin/typescript-language-server", "/opt/node/bin/typescript-language-server")) { _, pm ->
+        (NODE.install("", pm) ?: "") + "\nnpm install -g typescript-language-server typescript"
+    }
 
     val RUST = Toolchain("Rust", listOf("/opt/cargo/bin/cargo", "/usr/bin/cargo")) { _, pm ->
         if (pm == "apk") pkg(pm, "rust cargo build-base") else
             (CC.install("", pm) ?: "") + "\n" + pkg(pm, "curl ca-certificates") + "\n" +
                 """curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
 RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo sh /tmp/rustup.sh -y --profile minimal --no-modify-path
+RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo /opt/cargo/bin/rustup component add rust-analyzer
 rm /tmp/rustup.sh"""
     }
 
@@ -95,6 +122,8 @@ curl -fL "https://go.dev/dl/${'$'}version.linux-arm64.tar.gz" -o /tmp/go.tar.gz
 rm -rf /usr/local/go
 tar -xzf /tmp/go.tar.gz -C /usr/local
 ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+/usr/local/go/bin/go install golang.org/x/tools/gopls@latest
+ln -sf ~/go/bin/gopls /usr/local/bin/gopls 2>/dev/null || true
 rm /tmp/go.tar.gz"""
     }
 
@@ -120,6 +149,103 @@ unzip -q /tmp/dart.zip -d /opt
 ln -sf /opt/dart-sdk/bin/dart /usr/local/bin/dart
 rm /tmp/dart.zip"""
     }
+
+    /**
+     * The Flutter SDK, cloned with Git (there is no ready-made ARM64 download). Used here for web apps.
+     * It writes into its own folder while running, so every user gets write access to it.
+     */
+    val FLUTTER = Toolchain("Flutter", listOf("/opt/flutter/.droidcode-ready")) { _, pm ->
+        if (pm == "apk") null else pkg(pm, "curl ca-certificates git unzip zip " + (if (pm == "apt") "xz-utils" else "xz")) + "\n" +
+            """rm -rf /opt/flutter
+git clone --filter=blob:none -b stable https://github.com/flutter/flutter.git /opt/flutter
+git config --system --replace-all safe.directory /opt/flutter '^/opt/flutter${'$'}'
+/opt/flutter/bin/flutter config --no-analytics --enable-web
+/opt/flutter/bin/flutter precache --web
+ln -sf /opt/flutter/bin/flutter /usr/local/bin/flutter
+chmod -R a+rwX /opt/flutter
+touch /opt/flutter/.droidcode-ready"""
+    }
+
+    /**
+     * Builds debug APKs on the device. Google ships its Android build tools and NDK for x86 computers only,
+     * so these are community ARM64 builds (github.com/HomuHomu833), checked against a fixed SHA-256.
+     * Needs [FLUTTER] to be installed first.
+     */
+    val ANDROID = Toolchain("Android APK tools", listOf("/opt/android-sdk/.droidcode-ready")) { _, pm ->
+        if (pm != "apt") null else (ANDROID_INSTALL + "\n" +
+            "cat > /usr/local/bin/droidcode-apk <<'DROIDCODE_APK'\n" + APK_SCRIPT + "\nDROIDCODE_APK\n" +
+            "chmod 755 /usr/local/bin/droidcode-apk\n" +
+            "touch /opt/android-sdk/.droidcode-ready").replace('§', '$')
+    }
+
+    // In the two scripts below "§" stands for "$", which Kotlin would otherwise read itself.
+    private const val ANDROID_INSTALL = """[ "§(uname -m)" = aarch64 ] || { echo "Building APKs needs an ARM64 device."; exit 1; }
+apt-get update
+apt-get install -y curl ca-certificates xz-utils unzip openjdk-17-jdk-headless cmake ninja-build
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
+SDK=/opt/android-sdk
+TMP=/opt/android-download
+rm -rf §SDK §TMP && mkdir -p §TMP
+curl -fL -o §TMP/sdk.tar.xz https://github.com/HomuHomu833/android-sdk-custom/releases/download/36.0.0/android-sdk-aarch64-linux-musl.tar.xz
+echo "65842a532c56968535063992c0f8e86a9eed3cd5ffd31c21e448686d3dbff752  §TMP/sdk.tar.xz" | sha256sum -c -
+tar -xf §TMP/sdk.tar.xz -C §TMP && mv §TMP/android-sdk §SDK && rm §TMP/sdk.tar.xz
+FLUTTER_VERSIONS=/opt/flutter/packages/flutter_tools/lib/src/android/gradle_utils.dart
+API=§(sed -n "s/^const.* compileSdkVersion = '\([0-9.]*\)'.*/\1/p" §FLUTTER_VERSIONS)
+NDK=§(sed -n "s/^const.* ndkVersion = '\([0-9.]*\)'.*/\1/p" §FLUTTER_VERSIONS)
+[ -n "§API" ] && [ -n "§NDK" ] || { echo "Could not read the Android versions this Flutter needs."; exit 1; }
+yes | §SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=§SDK "platforms;android-§API"
+# The Android Gradle plugin asks for build tools 36.0.0; without this it downloads the x86 ones.
+if [ ! -d §SDK/build-tools/36.0.0 ]; then
+    cp -a §SDK/build-tools/36.1.0 §SDK/build-tools/36.0.0
+    sed -i 's/^Pkg.Revision.*/Pkg.Revision=36.0.0/' §SDK/build-tools/36.0.0/source.properties
+    rm -f §SDK/build-tools/36.0.0/package.xml
+fi
+curl -fL -o §TMP/ndk.tar.xz https://github.com/HomuHomu833/android-ndk-custom/releases/download/r30/android-ndk-r30-aarch64-linux-musl.tar.xz
+echo "c2a82ec7860c7047203daa7cc40a332526f07dcf648b911b276f60087b0ed287  §TMP/ndk.tar.xz" | sha256sum -c -
+tar -xf §TMP/ndk.tar.xz -C §TMP
+# Put it where Flutter looks for its NDK version.
+mkdir -p §SDK/ndk && mv §TMP/android-ndk-r30 §SDK/ndk/§NDK
+sed -i "s/^Pkg.Revision.*/Pkg.Revision = §NDK/" §SDK/ndk/§NDK/source.properties
+rm -f §SDK/ndk/§NDK/package.xml
+rm -rf §TMP
+ANDROID_HOME=§SDK /opt/flutter/bin/flutter precache --android
+chmod -R a+rwX /opt/flutter §SDK"""
+
+    private const val APK_SCRIPT = """#!/bin/sh
+# Builds a debug APK of the Flutter project in the current folder.
+set -e
+[ -f pubspec.yaml ] || { echo "Run this inside a Flutter project."; exit 1; }
+case "§(pwd -P)" in
+    /sdcard*|/storage*) echo "Move the project into ~/projects: shared storage cannot run build tools."; exit 1 ;;
+esac
+export ANDROID_HOME=/opt/android-sdk
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
+mkdir -p "§HOME/.gradle"
+if ! grep -qs '^# DroidCode' "§HOME/.gradle/gradle.properties"; then
+    cat >> "§HOME/.gradle/gradle.properties" <<END
+
+# DroidCode: Android build settings for this device
+android.aapt2FromMavenOverride=§ANDROID_HOME/build-tools/36.0.0/aapt2
+org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m
+org.gradle.daemon=false
+org.gradle.vfs.watch=false
+kotlin.compiler.execution.strategy=in-process
+END
+fi
+name=§(sed -n 's/^name:[[:space:]]*\([a-z0-9_]*\).*/\1/p' pubspec.yaml)
+flutter config --android-sdk "§ANDROID_HOME" > /dev/null
+[ -d android ] || flutter create --platforms=android --project-name "§name" .
+# Use the Linux CMake instead of the x86 one Gradle would download.
+grep -qs '^cmake.dir=' android/local.properties || printf '
+cmake.dir=/usr
+' >> android/local.properties
+flutter build apk --debug --target-platform android-arm64
+apk=build/app/outputs/flutter-apk/app-debug.apk
+if cp "§apk" "/sdcard/Download/§name-debug.apk" 2> /dev/null; then
+    echo "APK copied to Download/§name-debug.apk. Open it in your Files app to install it."
+else
+    echo "APK: §(pwd)/§apk"
+fi"""
 
     /** ASP.NET Core: part of the SDK on most distros, a separate package on some. Needed by web and Blazor projects. */
     val ASPNET = Toolchain(
@@ -165,17 +291,19 @@ rm /tmp/composer-setup.php"""
 
     /** Everything the Extensions screen can download. The same tools the Run button installs when needed. */
     val PACKS: List<LanguagePack> = listOf(
-        LanguagePack("Java", "JDK and Maven", listOf(JAVA, MAVEN)),
-        LanguagePack("Python", "Python 3 with virtual environments", listOf(PYTHON, VENV)),
-        LanguagePack("JavaScript / TypeScript", "Node.js and npm", listOf(NODE)),
-        LanguagePack("C / C++", "gcc, g++ and make", listOf(CC)),
+        LanguagePack("Java", "JDK, Maven and Java Language Server (JDT.LS)", listOf(JAVA, MAVEN, JDTLS)),
+        LanguagePack("Python", "Python 3, venv and Python Language Server (pylsp)", listOf(PYTHON, VENV, PYLSP)),
+        LanguagePack("JavaScript / TypeScript", "Node.js, npm and TypeScript Language Server", listOf(NODE, TSSERVER)),
+        LanguagePack("C / C++", "gcc, g++, make and Clangd LSP", listOf(CC, CLANGD)),
         LanguagePack("C# / .NET", ".NET SDK", listOf(DOTNET)),
-        LanguagePack("Rust", "rustc and cargo", listOf(RUST)),
-        LanguagePack("Go", "Go compiler and tools", listOf(GO)),
-        LanguagePack("Dart", "Dart SDK (without Flutter)", listOf(DART)),
+        LanguagePack("Rust", "rustc, cargo and rust-analyzer LSP", listOf(RUST)),
+        LanguagePack("Go", "Go compiler, tools and gopls LSP", listOf(GO)),
+        LanguagePack("Dart", "Dart SDK with built-in Dart LSP", listOf(DART)),
+        LanguagePack("Flutter", "Flutter SDK (very large download)", listOf(FLUTTER)),
+        LanguagePack("Android APK", "Build debug APKs from Flutter apps (very large download)", listOf(FLUTTER, ANDROID)),
         LanguagePack("PHP", "PHP command line", listOf(PHP)),
-        LanguagePack("Ruby", "Ruby interpreter", listOf(RUBY)),
-        LanguagePack("Ruby on Rails", "Rails and the tools its gems are built with", listOf(RUBY, RAILS)),
+        LanguagePack("Ruby", "Ruby interpreter and Solargraph LSP", listOf(RUBY, SOLARGRAPH)),
+        LanguagePack("Ruby on Rails", "Rails and the tools its gems are built with", listOf(RUBY, RAILS, SOLARGRAPH)),
         LanguagePack("PHP frameworks", "Composer, for Laravel and Symfony", listOf(PHP, COMPOSER)),
         LanguagePack("Lua", "Lua 5.4", listOf(LUA)),
     )
@@ -206,6 +334,10 @@ rm /tmp/composer-setup.php"""
         return when (file.extension.lowercase()) {
             "java", "kt" -> javaProject(file, stop)
                 ?: if (file.extension.lowercase() == "java") one(JAVA, "run-java $name") else null
+            // Run on a Flutter project's pubspec.yaml builds the APK.
+            "yaml" ->
+                if (file.name == "pubspec.yaml" && isFlutter(file)) RunPlan(here, "droidcode-apk", listOf(FLUTTER, ANDROID))
+                else null
             "rs" -> {
                 val cargo = find(file, stop, named("Cargo.toml"))
                 if (cargo != null) one(RUST, "cargo run", cargo.parentFile!!)
@@ -229,7 +361,9 @@ rm /tmp/composer-setup.php"""
             "js", "mjs", "cjs", "ts", "jsx", "tsx", "vue", "svelte", "astro", "html", "css" -> node(file, stop)
             "dart" -> {
                 val pubspec = find(file, stop, named("pubspec.yaml"))
-                if (pubspec != null) {
+                if (pubspec != null && isFlutter(pubspec)) {
+                    flutter(pubspec)
+                } else if (pubspec != null) {
                     val relative = file.absolutePath.removePrefix(pubspec.parentFile!!.absolutePath + "/")
                     one(DART, "dart pub get && dart run " + q(relative), pubspec.parentFile!!)
                 } else one(DART, "dart run $name")
@@ -240,6 +374,16 @@ rm /tmp/composer-setup.php"""
             "sh" -> RunPlan(here, "sh $name", emptyList())
             else -> null
         }
+    }
+
+    private fun isFlutter(pubspec: File) = pubspec.readText().contains(Regex("""sdk:\s*flutter"""))
+
+    /** Serves a Flutter app as a web page. A project without a web folder gets one first. */
+    private fun flutter(pubspec: File): RunPlan {
+        val name = Regex("(?m)^name:\\s*([a-z0-9_]+)").find(pubspec.readText())?.groupValues?.get(1) ?: "app"
+        val command = "{ [ -d web ] || flutter create --platforms=web --project-name $name . ; } && " +
+            "flutter run -d web-server --web-hostname=localhost --web-port=8081"
+        return RunPlan(pubspec.parentFile!!, command, listOf(FLUTTER))
     }
 
     private fun javaProject(file: File, stop: File): RunPlan? {

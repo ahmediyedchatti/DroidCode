@@ -1,6 +1,7 @@
 package com.shadowlord.codeide
 
 import android.os.Bundle
+import com.shadowlord.codeide.lsp.UniversalLspManager
 import io.github.rosemoe.sora.lang.completion.CompletionHelper
 import io.github.rosemoe.sora.lang.completion.CompletionPublisher
 import io.github.rosemoe.sora.lang.completion.SimpleSnippetCompletionItem
@@ -14,7 +15,7 @@ import io.github.rosemoe.sora.text.ContentReference
 import org.eclipse.tm4e.core.grammar.IGrammar
 import org.eclipse.tm4e.languageconfiguration.internal.model.LanguageConfiguration
 
-/** TextMate highlighting, keyword and in-file word suggestions, plus code snippets. */
+/** TextMate highlighting, keyword and in-file word suggestions, plus code snippets and universal LSP support. */
 class CodeLanguage(
     grammar: IGrammar,
     configuration: LanguageConfiguration?,
@@ -28,6 +29,26 @@ class CodeLanguage(
         extraArguments: Bundle,
     ) {
         val prefix = CompletionHelper.computePrefix(content, position) { Character.isJavaIdentifierPart(it) }
+
+        if (UniversalLspManager.isRunning(lang)) {
+            val lspItems = UniversalLspManager.provideCompletions(
+                file = java.io.File(""),
+                langId = lang,
+                line = position.line,
+                column = position.column,
+                prefixLength = prefix.length,
+            )
+            for (item in lspItems) {
+                publisher.addItem(item)
+            }
+        }
+
+        if (lang == "java") {
+            JavaCompletionEngine.requireAutoComplete(content, position, publisher)
+            super.requireAutoComplete(content, position, publisher, extraArguments)
+            return
+        }
+
         if (prefix.isNotEmpty()) {
             for (s in Snippets.of(lang)) {
                 if (!s.prefix.startsWith(prefix, ignoreCase = true)) continue

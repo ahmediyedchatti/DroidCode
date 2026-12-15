@@ -38,6 +38,7 @@ class ProjectTemplate(
 object ProjectTemplates {
 
     const val REACT = "React"
+    const val FLUTTER = "Flutter"
     const val JS = "JavaScript / TypeScript"
     const val PY = "Python"
     const val JAVA = "Java"
@@ -48,7 +49,7 @@ object ProjectTemplates {
     const val RUST = "Rust"
     const val MORE = "More"
 
-    val LANGUAGES = listOf(REACT, JS, PY, JAVA, CS, PHP, RUBY, GO, RUST, MORE)
+    val LANGUAGES = listOf(REACT, FLUTTER, JS, PY, JAVA, CS, PHP, RUBY, GO, RUST, MORE)
 
     private val NAME = Regex("[a-z][a-z0-9_-]{0,39}")
 
@@ -87,6 +88,15 @@ object ProjectTemplates {
     private fun springPackage(name: String) = name.filter { it.isLetterOrDigit() }
 
     val ALL: List<ProjectTemplate> = listOf(
+        // ------------------------------------------------------------ Flutter
+        ProjectTemplate(FLUTTER, "Flutter app", "Run main.dart to preview, pubspec.yaml to build an APK.", listOf(Languages.FLUTTER), heavy = true) { name, _ ->
+            // Dart package names cannot contain "-".
+            ProjectPlan(
+                command = "flutter create --platforms=web,android --project-name " + name.replace('-', '_') + " " + name,
+                open = listOf("lib/main.dart"),
+            )
+        },
+
         // ------------------------------------------------------------ JavaScript / TypeScript
         ProjectTemplate(JS, "Node.js script", "One file, run with Node.", listOf(Languages.NODE), option = "TypeScript") { name, ts ->
             val file = if (ts) "index.ts" else "index.js"

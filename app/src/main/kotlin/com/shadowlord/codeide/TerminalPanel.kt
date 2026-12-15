@@ -17,30 +17,49 @@ import androidx.core.content.ContextCompat
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import java.io.File
+import java.util.UUID
 
-/** Keeps the shell alive when the activity is recreated (theme change, rotation, ...). */
+/** Tab data holding a single terminal session. */
+class TabSession(
+    val id: String = UUID.randomUUID().toString(),
+    var title: String,
+    val session: TerminalSession,
+    val isRoot: Boolean = false,
+    var startedAt: Long = System.currentTimeMillis()
+)
+
+/** Keeps terminal sessions alive when the activity is recreated (theme change, rotation, ...). */
 object Sessions {
-    var main: TerminalSession? = null
+    val tabs = ArrayList<TabSession>()
+    var activeIndex = 0
+
+    val activeTab: TabSession?
+        get() = tabs.getOrNull(activeIndex) ?: tabs.firstOrNull()
+
+    val main: TerminalSession?
+        get() = activeTab?.session
+
+    val root: Boolean
+        get() = activeTab?.isRoot == true
+
     /** Id of the distro [main] runs in, or null for the plain Android shell. */
     var distro: String? = null
-    var root = false
     /** True when [main] is a Linux bash that has the __dc helper. */
     var quietRun = false
 }
 
-/** Terminal view + extra-keys row (Esc, Tab, Ctrl, Alt, arrows, symbols). */
+/** Multi-tab terminal view + extra-keys row (Esc, Tab, Ctrl, Alt, arrows, symbols). */
 class TerminalPanel(private val activity: Activity, private val home: File) : LinearLayout(activity) {
     private val termView = TerminalView(activity, null)
     private val sessionClient = IdeSessionClient(activity)
     private val viewClient = IdeViewClient(termView)
-    private lateinit var session: TerminalSession
-    private var startedAt = 0L
+
+    private val tabRow = LinearLayout(activity)
     private val ctrlKey: TextView
     private val altKey: TextView
-    private val header = TextView(activity)
     private var unsubscribe: (() -> Unit)? = null
 
-    /** Called once per port when the output says a server is listening, e.g. "Local: http://localhost:5173/". */
+    /** Called once per port when output says a server is listening, e.g. "Local: http://localhost:5173/". */
     var onServerFound: ((Int) -> Unit)? = null
 
     /** Called after a different Linux username was chosen (it has its own home folder). */
@@ -54,86 +73,202 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         setBackgroundColor(Ui.PANEL)
 
         addView(activity.divider(), lp(MATCH, 1))
-        addView(header.apply {
-            text = "TERMINAL"
-            textSize = 11f
-            letterSpacing = 0.1f
-            setTextColor(Ui.DIM)
-            setPadding(dp(16), dp(8), dp(16), dp(6))
-        }, lp(MATCH, WRAP))
+
+        // Top bar: Scrollable horizontal tabs + Add Tab (+) button
+        tabRow.orientation = LinearLayout.HORIZONTAL
+        tabRow.gravity = Gravity.CENTER_VERTICAL
+
+        val tabScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabRow, FrameLayout.LayoutParams(WRAP, MATCH))
+        }
+
+        val addTabBtn = activity.iconButton(R.drawable.ic_close, Ui.DIM, "New Terminal") {
+            newTab()
+        }.apply {
+            rotation = 45f // Turn × icon into + icon
+        }
+
+        val userMenuBtn = activity.iconButton(R.drawable.ic_settings, Ui.DIM, "User Settings") {
+            userMenu()
+        }
+
+        val topBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Ui.SIDE)
+            addView(tabScroll, lp(0, MATCH, 1f))
+            addView(addTabBtn, lp(dp(36), dp(36)))
+            addView(userMenuBtn, lp(dp(36), dp(36)))
+        }
+        addView(topBar, lp(MATCH, dp(38)))
 
         sessionClient.view = termView
         termView.setTerminalViewClient(viewClient)
         termView.setTextSize((13 * resources.displayMetrics.scaledDensity).toInt())
-        // Nerd Font (downloaded by fetch-proot.py) so prompt icons show.
         runCatching { Typeface.createFromAsset(activity.assets, "terminal.ttf") }
             .onSuccess { termView.setTypeface(it) }
         termView.isFocusable = true
         termView.isFocusableInTouchMode = true
-        // Breathing room so text does not touch the edges or the key row.
+
         val frame = FrameLayout(activity).apply {
             setPadding(dp(14), dp(2), dp(14), dp(8))
             addView(termView, FrameLayout.LayoutParams(MATCH, MATCH))
         }
         addView(frame, lp(MATCH, 0, 1f))
-        header.setOnClickListener { userMenu() }
 
         val keys = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), 0, dp(6), 0)
         }
-        fun add(v: View) { keys.addView(v, lp(WRAP, dp(40)).apply { rightMargin = dp(6) }) }
-        add(textKey("Esc") { send("\u001b") })
-        add(textKey("Tab") { send("\t") })
+        fun addKey(v: View) { keys.addView(v, lp(WRAP, dp(40)).apply { rightMargin = dp(6) }) }
+        addKey(textKey("Esc") { send("\u001b") })
+        addKey(textKey("Tab") { send("\t") })
         ctrlKey = textKey("Ctrl") { viewClient.ctrl = !viewClient.ctrl; updateModifiers() }
         altKey = textKey("Alt") { viewClient.alt = !viewClient.alt; updateModifiers() }
-        add(ctrlKey)
-        add(altKey)
-        add(iconKey(R.drawable.ic_arrow_left, "Left") { send("\u001b[D") })
-        add(iconKey(R.drawable.ic_arrow_down, "Down") { send("\u001b[B") })
-        add(iconKey(R.drawable.ic_arrow_up, "Up") { send("\u001b[A") })
-        add(iconKey(R.drawable.ic_arrow_right, "Right") { send("\u001b[C") })
-        for (s in listOf("/", "-", "~", "|", "$", "&", "*")) add(textKey(s) { send(s) })
+        addKey(ctrlKey)
+        addKey(altKey)
+        addKey(iconKey(R.drawable.ic_arrow_left, "Left") { send("\u001b[D") })
+        addKey(iconKey(R.drawable.ic_arrow_down, "Down") { send("\u001b[B") })
+        addKey(iconKey(R.drawable.ic_arrow_up, "Up") { send("\u001b[A") })
+        addKey(iconKey(R.drawable.ic_arrow_right, "Right") { send("\u001b[C") })
+        for (s in listOf("/", "-", "~", "|", "$", "&", "*")) addKey(textKey(s) { send(s) })
 
         viewClient.onModifiersChanged = { post { updateModifiers() } }
         val scroller = HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             setBackgroundColor(Ui.SIDE)
-            addView(keys, android.widget.FrameLayout.LayoutParams(WRAP, dp(52)))
+            addView(keys, FrameLayout.LayoutParams(WRAP, dp(52)))
         }
         addView(scroller, lp(MATCH, dp(52)))
 
         sessionClient.onOutput = {
-            // At most one look every 700 ms, even while output keeps coming.
             if (onServerFound != null && !scanQueued) { scanQueued = true; postDelayed(scan, 700) }
         }
         sessionClient.onFinished = { finished ->
-            // Shell exited: start a fresh one, unless it died instantly (avoid a restart loop).
-            // Sessions we replaced on purpose are ignored.
-            val current = finished === session && finished === Sessions.main
-            if (current && System.currentTimeMillis() - startedAt > 1500) post { startSession() }
+            val active = Sessions.activeTab?.session
+            if (finished === active && System.currentTimeMillis() - (Sessions.activeTab?.startedAt ?: 0) > 1500) {
+                post { restartActiveTab() }
+            }
         }
+
         attachOrStart()
     }
 
     private fun attachOrStart() {
-        val existing = Sessions.main
-        if (existing != null && existing.isRunning && Sessions.distro == Linux.ready(activity)?.id) {
-            existing.updateTerminalSessionClient(sessionClient)
-            session = existing
-            startedAt = 0L
-            termView.attachSession(existing)
+        if (Sessions.tabs.isNotEmpty() && Sessions.distro == Linux.ready(activity)?.id) {
+            val active = Sessions.activeTab ?: Sessions.tabs.first()
+            active.session.updateTerminalSessionClient(sessionClient)
+            termView.attachSession(active.session)
+            renderTabs()
             keepAlive()
         } else {
-            existing?.finishIfRunning()
-            startSession()
+            newTab()
+        }
+    }
+
+    fun newTab(asRoot: Boolean = false): TabSession {
+        val count = Sessions.tabs.size + 1
+        val distro = Linux.ready(activity)
+        val linux = distro?.let { d ->
+            runCatching { Linux.command(activity, d, asRoot) }.getOrNull()
+        }
+        val shell = "/system/bin/sh"
+        val command = linux ?: Linux.Command(
+            shell,
+            arrayOf(shell),
+            arrayOf(
+                "TERM=xterm-256color",
+                "HOME=${home.absolutePath}",
+                "SHELL=$shell",
+                "PATH=/system/bin:/system/xbin"
+            )
+        )
+
+        val title = when {
+            asRoot -> "root #$count"
+            distro != null -> "Term #$count"
+            else -> "sh #$count"
+        }
+
+        val session = TerminalSession(command.exe, home.absolutePath, command.args, command.env, 2000, sessionClient)
+        val tab = TabSession(title = title, session = session, isRoot = asRoot)
+
+        Sessions.tabs.add(tab)
+        Sessions.activeIndex = Sessions.tabs.lastIndex
+        Sessions.distro = distro?.id
+        Sessions.quietRun = linux != null && distro != null && Linux.hasBash(activity, distro)
+
+        termView.attachSession(session)
+        renderTabs()
+        keepAlive()
+        termView.requestFocus()
+        return tab
+    }
+
+    fun selectTab(index: Int) {
+        if (index !in Sessions.tabs.indices) return
+        Sessions.activeIndex = index
+        val tab = Sessions.tabs[index]
+        tab.session.updateTerminalSessionClient(sessionClient)
+        termView.attachSession(tab.session)
+        renderTabs()
+        termView.requestFocus()
+    }
+
+    fun closeTab(index: Int) {
+        if (index !in Sessions.tabs.indices) return
+        val tab = Sessions.tabs.removeAt(index)
+        tab.session.finishIfRunning()
+
+        if (Sessions.tabs.isEmpty()) {
+            newTab()
+        } else {
+            Sessions.activeIndex = Sessions.activeIndex.coerceIn(0, Sessions.tabs.lastIndex)
+            selectTab(Sessions.activeIndex)
+        }
+    }
+
+    private fun renderTabs() {
+        tabRow.removeAllViews()
+        for (i in Sessions.tabs.indices) {
+            val tab = Sessions.tabs[i]
+            val isSelected = i == Sessions.activeIndex
+
+            val titleView = TextView(activity).apply {
+                text = tab.title
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (isSelected) Ui.STRONG else Ui.DIM)
+                maxLines = 1
+            }
+
+            val closeBtn = ImageView(activity).apply {
+                setImageResource(R.drawable.ic_close)
+                setColorFilter(if (isSelected) Ui.STRONG else Ui.DIM)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                setOnClickListener { closeTab(i) }
+            }
+
+            val tabContainer = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(6), dp(6), dp(6))
+                setBackgroundColor(if (isSelected) Ui.BG else Ui.TAB_IDLE)
+                addView(titleView, lp(WRAP, WRAP))
+                if (Sessions.tabs.size > 1) {
+                    addView(closeBtn, lp(dp(20), dp(20)).apply { leftMargin = dp(4) })
+                }
+                setOnClickListener { selectTab(i) }
+            }
+            tabRow.addView(tabContainer, lp(WRAP, MATCH))
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        // Fires immediately, and again when a download finishes.
         unsubscribe = DownloadTracker.observe { installIfNeeded() }
     }
 
@@ -146,20 +281,18 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
     private fun installIfNeeded() {
         val d = Catalog.byId(Prefs.distro(activity)) ?: return
         if (Linux.ready(activity) != null) {
-            if (Sessions.distro != d.id) restart()
+            if (Sessions.distro != d.id) restartActiveTab()
             if (Prefs.user(activity) == null) askUser()
             return
         }
         if (!DistroStore.isDownloaded(activity, d)) return
-        header.text = "TERMINAL  ·  Installing ${d.name}, this can take a few minutes…"
         if (Linux.installing) {
             postDelayed({ if (isAttachedToWindow) installIfNeeded() }, 1000)
             return
         }
         Linux.install(activity, d) { error ->
-            if (error != null) header.text = "TERMINAL  ·  Install failed: $error"
-            else if (isAttachedToWindow) {
-                restart()
+            if (error == null && isAttachedToWindow) {
+                restartActiveTab()
                 if (Prefs.user(activity) == null) askUser()
             }
         }
@@ -192,7 +325,7 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
                 val changed = name != Prefs.user(activity).orEmpty()
                 Prefs.setUser(activity, name)
                 dialog.dismiss()
-                restart()
+                restartActiveTab()
                 if (changed) onUserChanged?.invoke()
             }
         }
@@ -200,71 +333,36 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
 
     private fun userMenu() {
         if (Linux.ready(activity) == null) return
-        val name = Prefs.user(activity).orEmpty().ifEmpty { "root" }
-        val items = arrayOf("Open root shell (install packages)", "Back to $name", "Change username")
+        val items = arrayOf("Open new root shell tab", "New terminal tab", "Change username")
         AlertDialog.Builder(activity)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> restart(asRoot = true)
-                    1 -> restart()
+                    0 -> newTab(asRoot = true)
+                    1 -> newTab(asRoot = false)
                     else -> askUser()
                 }
             }
             .show()
     }
 
-    /** Runs a command in a root shell; `exit` there returns to the normal user. */
+    /** Runs a command in a root shell tab; `exit` there returns or closes tab. */
     fun runAsRoot(command: String) {
-        if (!Sessions.root) restart(asRoot = true)
-        // Input is dropped until the process exists, so send it after the next layout pass.
+        val current = Sessions.activeTab
+        if (current == null || !current.isRoot) {
+            newTab(asRoot = true)
+        }
         post { run(command) }
     }
 
-    private fun restart(asRoot: Boolean = false) {
-        val old = session
-        startSession(asRoot)
-        old.finishIfRunning()
+    private fun restartActiveTab(asRoot: Boolean = false) {
+        val idx = Sessions.activeIndex
+        if (idx in Sessions.tabs.indices) {
+            closeTab(idx)
+        }
+        newTab(asRoot)
     }
 
-    private fun startSession(asRoot: Boolean = false) {
-        // Signal 9 (137 when proot reports it) means something outside the shell killed it.
-        val killed = Sessions.main?.let { !it.isRunning && (it.exitStatus == -9 || it.exitStatus == 137) } == true
-        val distro = Linux.ready(activity)
-        var problem: String? = null
-        val linux = distro?.let { d ->
-            runCatching { Linux.command(activity, d, asRoot) }.onFailure { problem = it.message }.getOrNull()
-        }
-        val shell = "/system/bin/sh"
-        val command = linux ?: Linux.Command(
-            shell,
-            arrayOf(shell),
-            arrayOf(
-                "TERM=xterm-256color",
-                "HOME=${home.absolutePath}",
-                "SHELL=$shell",
-                "PATH=/system/bin:/system/xbin",
-            ),
-        )
-        header.text = when {
-            linux != null -> "TERMINAL  ·  ${distro?.name}  ·  " +
-                (if (asRoot) "root" else Prefs.user(activity).orEmpty().ifEmpty { "root" }) + "  ▾"
-            problem != null -> "TERMINAL  ·  Android shell ($problem)"
-            else -> "TERMINAL"
-        }
-        if (killed) header.append("  ·  the last shell was killed by the system")
-        announced.clear()
-        startedAt = System.currentTimeMillis()
-        session = TerminalSession(command.exe, home.absolutePath, command.args, command.env, 2000, sessionClient)
-        Sessions.main = session
-        // Recorded even if proot failed, so we don't keep restarting.
-        Sessions.distro = distro?.id
-        Sessions.root = asRoot
-        Sessions.quietRun = linux != null && distro != null && Linux.hasBash(activity, distro)
-        termView.attachSession(session)
-        keepAlive()
-    }
-
-    /** Starts the foreground service, so Android does not close the app in the background. */
+    /** Starts foreground service so Android keeps shell alive. */
     private fun keepAlive() {
         runCatching {
             ContextCompat.startForegroundService(activity, Intent(activity, TerminalService::class.java))
@@ -272,8 +370,9 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
     }
 
     private fun send(text: String) {
+        val activeSession = Sessions.main ?: return
         val b = text.toByteArray(Charsets.UTF_8)
-        session.write(b, 0, b.size)
+        activeSession.write(b, 0, b.size)
     }
 
     /** Types a command into the shell and presses Enter. */
@@ -290,13 +389,12 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
             return
         }
         Linux.writeRunScript(activity, d, title, command)
-        // Ctrl+U drops anything half-typed; the leading space keeps it out of history.
         run("\u0015 __dc")
     }
 
-    /** Looks through the last part of the output for a line that says a server is up. */
     private fun findServers() {
-        val text = session.emulator?.screen?.transcriptText ?: return
+        val activeSession = Sessions.main ?: return
+        val text = activeSession.emulator?.screen?.transcriptText ?: return
         for (line in text.takeLast(6000).lineSequence()) {
             val port = (HOST_PORT.find(line) ?: PORT_WORD.find(line))?.groupValues?.last()?.toIntOrNull() ?: continue
             if (port in 1024..65535 && announced.add(port)) onServerFound?.invoke(port)
@@ -331,10 +429,7 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
     }
 
     private companion object {
-        /** http://localhost:5173, 127.0.0.1:3000, 0.0.0.0:8000 ... With no http:// the line must say it is listening. */
         val HOST_PORT = Regex("""(?:https?://|(?i:listening|running|serving|started|ready)[^\n]*?)(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})""")
-
-        /** "listening on port 3000", "Serving HTTP on 0.0.0.0 port 8000". */
         val PORT_WORD = Regex("""(?i:listening|running|serving|started)[^\n]*?\bport\s*:?\s*(\d{2,5})""")
     }
 }
