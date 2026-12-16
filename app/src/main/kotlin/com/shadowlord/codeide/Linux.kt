@@ -7,6 +7,8 @@ import android.system.Os
 import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
 import java.io.File
+import com.shadowlord.codeide.git.ExecResult
+import com.shadowlord.codeide.git.ProcessRunner
 import java.io.IOException
 import java.util.zip.GZIPInputStream
 
@@ -214,7 +216,14 @@ object Linux {
         return null
     }
 
-    fun command(ctx: Context, d: Distro, asRoot: Boolean): Command {
+    /** Runs [script] in the Linux environment as the current user and returns what it printed. Blocks: call it off the main thread. */
+    fun exec(ctx: Context, d: Distro, script: String, timeoutSeconds: Int = 180): ExecResult {
+        val c = try { command(ctx, d, asRoot = false, script = script) } catch (e: Exception) { return ExecResult(-1, e.message ?: "Cannot start Linux") }
+        return ProcessRunner.run(c.args.toList(), c.env, timeoutSeconds)
+    }
+
+    /** With [script] the shell runs that one command and exits, instead of staying open for typing. */
+    fun command(ctx: Context, d: Distro, asRoot: Boolean, script: String? = null): Command {
         val exe = proot(ctx)
         if (!exe.canExecute()) throw IOException("proot is missing from this build. Run fetch-proot.py, then rebuild.")
         val lib = ctx.applicationInfo.nativeLibraryDir
@@ -260,8 +269,7 @@ object Linux {
             "LANG=C.UTF-8",
             "TMPDIR=/tmp",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            shell, "-l",
-        )
+        ) + if (script == null) listOf(shell, "-l") else listOf(shell, "-lc", script)
         val env = arrayOf(
             "TERM=xterm-256color",
             "LD_LIBRARY_PATH=${links.path}:$lib",

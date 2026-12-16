@@ -3,7 +3,6 @@ package com.shadowlord.codeide
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
@@ -25,14 +24,25 @@ class TabSession(
     var title: String,
     val session: TerminalSession,
     val isRoot: Boolean = false,
+    val distroId: String? = null,
+    val quiet: Boolean = false,
     var startedAt: Long = System.currentTimeMillis()
 )
+
 
 /** Keeps terminal sessions alive when the activity is recreated (theme change, rotation, ...). */
 object Sessions {
     val tabs = ArrayList<TabSession>()
     var activeIndex = 0
+    fun clearAll() {
+        tabs.forEach { runCatching { it.session.finishIfRunning() } }
+        tabs.clear()
+        activeIndex = 0
+        distro = null
+        quietRun = false
+    }
 
+    fun count(): Int = tabs.size
     val activeTab: TabSession?
         get() = tabs.getOrNull(activeIndex) ?: tabs.firstOrNull()
 
@@ -193,7 +203,13 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         }
 
         val session = TerminalSession(command.exe, home.absolutePath, command.args, command.env, 2000, sessionClient)
-        val tab = TabSession(title = title, session = session, isRoot = asRoot)
+        val tab = TabSession(
+            title = title,
+            session = session,
+            isRoot = asRoot,
+            distroId = distro?.id,
+            quiet = linux != null && distro != null && Linux.hasBash(activity, distro),
+        )
 
         Sessions.tabs.add(tab)
         Sessions.activeIndex = Sessions.tabs.lastIndex
@@ -203,6 +219,7 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         termView.attachSession(session)
         renderTabs()
         keepAlive()
+        TerminalService.refresh(activity)
         termView.requestFocus()
         return tab
     }
@@ -211,6 +228,8 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         if (index !in Sessions.tabs.indices) return
         Sessions.activeIndex = index
         val tab = Sessions.tabs[index]
+        Sessions.distro = tab.distroId
+        Sessions.quietRun = tab.quiet
         tab.session.updateTerminalSessionClient(sessionClient)
         termView.attachSession(tab.session)
         renderTabs()
@@ -221,7 +240,7 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         if (index !in Sessions.tabs.indices) return
         val tab = Sessions.tabs.removeAt(index)
         tab.session.finishIfRunning()
-
+        TerminalService.refresh(activity)
         if (Sessions.tabs.isEmpty()) {
             newTab()
         } else {

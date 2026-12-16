@@ -40,4 +40,34 @@ object Prefs {
         val list = (listOf(path) + recent(c).filter { it != path }).take(8)
         sp(c).edit().putString("recent", list.joinToString("\n")).apply()
     }
+
+    fun fontSize(c: Context): Float = sp(c).getFloat("fontSize", 14f)
+    fun setFontSize(c: Context, v: Float) { sp(c).edit().putFloat("fontSize", v).apply() }
+
+    fun tabSize(c: Context): Int = sp(c).getInt("tabSize", 4)
+    fun setTabSize(c: Context, v: Int) { sp(c).edit().putInt("tabSize", v).apply() }
+
+    fun wordWrap(c: Context): Boolean = sp(c).getBoolean("wordWrap", true)
+    fun setWordWrap(c: Context, v: Boolean) { sp(c).edit().putBoolean("wordWrap", v).apply() }
+
+    fun lineNumbers(c: Context): Boolean = sp(c).getBoolean("lineNumbers", true)
+    fun setLineNumbers(c: Context, v: Boolean) { sp(c).edit().putBoolean("lineNumbers", v).apply() }
+
+    fun gitName(c: Context): String = sp(c).getString("gitName", "") ?: ""
+    fun setGitName(c: Context, v: String) { sp(c).edit().putString("gitName", v).apply() }
+
+    fun gitEmail(c: Context): String = sp(c).getString("gitEmail", "") ?: ""
+    fun setGitEmail(c: Context, v: String) { sp(c).edit().putString("gitEmail", v).apply() }
+
+    fun shell(c: Context): String = sp(c).getString("shell", "/bin/bash") ?: "/bin/bash"
+    fun setShell(c: Context, v: String) { sp(c).edit().putString("shell", v).apply() }
+
+    fun starshipPreset(c: Context): String = sp(c).getString("starshipPreset", "default") ?: "default"
+    fun setStarshipPreset(c: Context, v: String) { sp(c).edit().putString("starshipPreset", v).apply() }
+
+    fun explorerWidth(c: Context): Int = sp(c).getInt("explorerWidth", 260)
+    fun setExplorerWidth(c: Context, v: Int) { sp(c).edit().putInt("explorerWidth", v).apply() }
+
+    fun terminalHeight(c: Context): Int = sp(c).getInt("terminalHeight", 280)
+    fun setTerminalHeight(c: Context, v: Int) { sp(c).edit().putInt("terminalHeight", v).apply() }
 }

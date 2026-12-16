@@ -14,7 +14,9 @@ import java.io.File
 
 class HomeActions(
     val newFile: () -> Unit,
+    val newProject: () -> Unit,
     val openFolder: (View) -> Unit,
+    val cloneRepository: () -> Unit,
     val openTerminal: () -> Unit,
     val extensions: () -> Unit,
     val chooseDistro: () -> Unit,
@@ -53,7 +55,9 @@ class HomeView(
 
         col.addView(section("START"))
         col.addView(actionRow(R.drawable.ic_plus, "New file…") { actions.newFile() }, lp(MATCH, dp(44)))
+        col.addView(actionRow(R.drawable.ic_new_project, "New project…") { actions.newProject() }, lp(MATCH, dp(44)))
         col.addView(actionRow(R.drawable.ic_folder, "Open folder…", withAnchor = actions.openFolder), lp(MATCH, dp(44)))
+        col.addView(actionRow(R.drawable.ic_git, "Clone repository…") { actions.cloneRepository() }, lp(MATCH, dp(44)))
         col.addView(actionRow(R.drawable.ic_terminal, "Open terminal") { actions.openTerminal() }, lp(MATCH, dp(44)))
         col.addView(actionRow(R.drawable.ic_extensions, "Extensions and themes") { actions.extensions() }, lp(MATCH, dp(44)))
 

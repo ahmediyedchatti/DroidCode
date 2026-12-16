@@ -37,6 +37,14 @@ object Languages {
 
     private fun all(names: String) = mapOf("apt" to names, "apk" to names, "pacman" to names, "dnf" to names, "zypper" to names)
 
+    /** Git, with the SSH client and certificates it needs to talk to GitHub. */
+    val GIT = packages(
+        "Git", listOf("/usr/bin/git", "/usr/local/bin/git"),
+        mapOf("apt" to "git openssh-client ca-certificates", "apk" to "git openssh-client ca-certificates",
+            "pacman" to "git openssh ca-certificates", "dnf" to "git openssh-clients ca-certificates",
+            "zypper" to "git openssh ca-certificates")
+    )
+
     val JAVA = packages(
         "Java", listOf("/usr/bin/javac"),
         mapOf("apt" to "default-jdk-headless", "apk" to "openjdk21", "pacman" to "jdk-openjdk",
@@ -291,6 +299,7 @@ rm /tmp/composer-setup.php"""
 
     /** Everything the Extensions screen can download. The same tools the Run button installs when needed. */
     val PACKS: List<LanguagePack> = listOf(
+        LanguagePack("Git", "Version control, with GitHub sign-in in the Git screen", listOf(GIT)),
         LanguagePack("Java", "JDK, Maven and Java Language Server (JDT.LS)", listOf(JAVA, MAVEN, JDTLS)),
         LanguagePack("Python", "Python 3, venv and Python Language Server (pylsp)", listOf(PYTHON, VENV, PYLSP)),
         LanguagePack("JavaScript / TypeScript", "Node.js, npm and TypeScript Language Server", listOf(NODE, TSSERVER)),

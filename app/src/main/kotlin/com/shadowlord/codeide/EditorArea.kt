@@ -119,8 +119,10 @@ class EditorArea(
         val lang = Syntax.languageFor(file)
         val editor = SmartEditor(activity, lang.orEmpty())
         editor.setTypefaceText(Typeface.MONOSPACE)
-        editor.setTextSize(14f)
-        editor.tabWidth = 4
+        editor.setTextSize(Prefs.fontSize(activity))
+        editor.tabWidth = Prefs.tabSize(activity)
+        editor.isWordwrap = Prefs.wordWrap(activity)
+        editor.isLineNumberEnabled = Prefs.lineNumbers(activity)
         editor.props.deleteMultiSpaces = -1 // backspace removes a whole indent step
         applySyntax(editor, lang)
         editor.onSaveShortcut = {
@@ -267,6 +269,23 @@ class EditorArea(
     }
 
     fun saveAll() { tabs.forEach { save(it) } }
+
+    /** Applies font size, tab width, word wrap and line numbers settings across all tabs. */
+    fun applySettings() {
+        val fontSize = Prefs.fontSize(activity)
+        val tabWidth = Prefs.tabSize(activity)
+        val wordWrap = Prefs.wordWrap(activity)
+        val lineNumbers = Prefs.lineNumbers(activity)
+        for (tab in tabs) {
+            tab.editor.setTextSize(fontSize)
+            tab.editor.tabWidth = tabWidth
+            tab.editor.isWordwrap = wordWrap
+            tab.editor.isLineNumberEnabled = lineNumbers
+        }
+    }
+
+    /** After git or a command in the terminal changed files: show what is on disk in tabs without unsaved edits. */
+    fun reloadFromDisk() { tabs.forEach { reloadIfChangedOnDisk(it) } }
 
     private fun toast(msg: String) = Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
 }

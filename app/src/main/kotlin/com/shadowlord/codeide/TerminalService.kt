@@ -48,12 +48,18 @@ class TerminalService : Service() {
             Intent(this, TerminalService::class.java).setAction(ACTION_EXIT),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val n = Sessions.count()
+        val text = when {
+            n == 0 -> "No terminals"
+            n == 1 -> "1 terminal running"
+            else -> "$n terminals running"
+        }
         startForeground(
             NOTIF_ID,
             NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_terminal)
-                .setContentTitle("DroidCode terminal is running")
-                .setContentText("Tap to return")
+                .setContentTitle("DroidCode terminal")
+                .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .addAction(0, "Exit", exit)
@@ -61,9 +67,17 @@ class TerminalService : Service() {
         )
     }
 
-    private companion object {
+    companion object {
         const val ACTION_EXIT = "com.shadowlord.codeide.TERMINAL_EXIT"
-        const val CHANNEL = "terminal"
-        const val NOTIF_ID = 7002
+        private const val CHANNEL = "terminal"
+        private const val NOTIF_ID = 7002
+
+        fun refresh(ctx: Context) {
+            runCatching {
+                androidx.core.content.ContextCompat.startForegroundService(
+                    ctx, Intent(ctx, TerminalService::class.java)
+                )
+            }
+        }
     }
 }

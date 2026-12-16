@@ -25,6 +25,8 @@ import androidx.core.view.WindowCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import com.google.android.material.snackbar.Snackbar
 import java.io.File
+import com.shadowlord.codeide.git.GitAccount
+import com.shadowlord.codeide.git.GitParse
 
 /**
  * First run: onboarding (pick a distro, it downloads in the background).
@@ -149,7 +151,9 @@ class MainActivity : AppCompatActivity() {
                 this, tablet,
                 HomeActions(
                     newFile = { explorer.newFile() },
+                    newProject = { showNewProject() },
                     openFolder = { explorer.showRootMenu(it) },
+                    cloneRepository = { showClone() },
                     openTerminal = { showTerminal() },
                     extensions = { showExtensions() },
                     chooseDistro = { Prefs.setOnboarded(this, false); recreate() },
@@ -197,20 +201,20 @@ class MainActivity : AppCompatActivity() {
         bar.addView(activityItem(R.drawable.ic_home, "Home", false) { editorArea.showHome() }, itemLp())
         bar.addView(activityItem(R.drawable.ic_files, "Files", true) { toggle(explorer) }, itemLp())
         bar.addView(activityItem(R.drawable.ic_search, "Search", false) { soon("Search") }, itemLp())
-        bar.addView(activityItem(R.drawable.ic_git, "Git", false) { soon("Git") }, itemLp())
+        bar.addView(activityItem(R.drawable.ic_git, "Git", false) { showGit() }, itemLp())
         bar.addView(activityItem(R.drawable.ic_run, "Run", false) { runCurrent() }, itemLp())
         bar.addView(activityItem(R.drawable.ic_preview, "Preview", false) { togglePreview() }, itemLp())
         bar.addView(activityItem(R.drawable.ic_extensions, "Extensions", false) { showExtensions() }, itemLp())
         bar.addView(activityItem(R.drawable.ic_terminal, "Terminal", false) { toggle(terminal) }, itemLp())
         bar.addView(View(this), lp(dp(56), 0, 1f))
-        bar.addView(activityItem(R.drawable.ic_settings, "Settings", false) { soon("Settings") }, itemLp())
+        bar.addView(activityItem(R.drawable.ic_settings, "Settings", false) { showSettings() }, itemLp())
         row.addView(bar, lp(dp(56), MATCH))
 
-        row.addView(explorer, lp(dp(260), MATCH))
+        row.addView(explorer, lp(dp(Prefs.explorerWidth(this)), MATCH))
 
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         center.addView(editorArea, lp(MATCH, 0, 1f))
-        center.addView(terminal, lp(MATCH, dp(280)))
+        center.addView(terminal, lp(MATCH, dp(Prefs.terminalHeight(this))))
         row.addView(center, lp(0, MATCH, 1f))
         row.addView(preview, lp(0, MATCH, 1f)) // hidden until opened; then it shares the width with the editor
         root.addView(row, lp(MATCH, 0, 1f))
@@ -282,7 +286,7 @@ class MainActivity : AppCompatActivity() {
         stack.addView(editorArea, FrameLayout.LayoutParams(MATCH, MATCH))
         stack.addView(preview, FrameLayout.LayoutParams(MATCH, MATCH))
         content.addView(stack, lp(MATCH, 0, 1f))
-        content.addView(terminal, lp(MATCH, dp(250)))
+        content.addView(terminal, lp(MATCH, dp(Prefs.terminalHeight(this))))
         content.addView(
             DownloadPill(this),
             lp(MATCH, WRAP).apply { setMargins(dp(10), dp(8), dp(10), dp(8)) },
@@ -295,7 +299,7 @@ class MainActivity : AppCompatActivity() {
         nav.addView(navItem(R.drawable.ic_home, "Home") { editorArea.showHome() }, lp(0, MATCH, 1f))
         nav.addView(navItem(R.drawable.ic_files, "Files") { d.openDrawer(Gravity.START) }, lp(0, MATCH, 1f))
         nav.addView(navItem(R.drawable.ic_search, "Search") { soon("Search") }, lp(0, MATCH, 1f))
-        nav.addView(navItem(R.drawable.ic_git, "Git") { soon("Git") }, lp(0, MATCH, 1f))
+        nav.addView(navItem(R.drawable.ic_git, "Git") { showGit() }, lp(0, MATCH, 1f))
         nav.addView(navItem(R.drawable.ic_preview, "Preview") { togglePreview() }, lp(0, MATCH, 1f))
         nav.addView(navItem(R.drawable.ic_terminal, "Terminal") { toggle(terminal) }, lp(0, MATCH, 1f))
         content.addView(nav, lp(MATCH, dp(60)))
@@ -382,6 +386,109 @@ class MainActivity : AppCompatActivity() {
 
     private fun soon(what: String) {
         Toast.makeText(this, "$what is coming soon", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSettings() {
+        SettingsDialog(this, tablet, onEditLayout = { showLayoutResizeDialog() }) {
+            val themeKey = Prefs.theme(this)
+            Ui.apply(Extensions.findTheme(this, themeKey))
+            styleWindow()
+            if (::editorArea.isInitialized) editorArea.applySettings()
+            val gitName = Prefs.gitName(this)
+            val gitEmail = Prefs.gitEmail(this)
+            if (gitName.isNotEmpty()) {
+                terminal.run("git config --global user.name " + Languages.q(gitName))
+            }
+            if (gitEmail.isNotEmpty()) {
+                terminal.run("git config --global user.email " + Languages.q(gitEmail))
+            }
+        }.show()
+    }
+
+    private fun showLayoutResizeDialog() {
+        val dialog = android.app.Dialog(this)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = card(Ui.SIDE, Ui.BORDER, 1, 16)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+        }
+        val expTitle = TextView(this).apply {
+            text = "Explorer Width (${Prefs.explorerWidth(this@MainActivity)} dp)"
+            textSize = 13f
+            setTextColor(Ui.TEXT)
+        }
+        val expSeekBar = android.widget.SeekBar(this).apply {
+            max = 500
+            progress = Prefs.explorerWidth(this@MainActivity).coerceIn(160, 500)
+        }
+
+        val termTitle = TextView(this).apply {
+            text = "Terminal Height (${Prefs.terminalHeight(this@MainActivity)} dp)"
+            textSize = 13f
+            setTextColor(Ui.TEXT)
+        }
+        val termSeekBar = android.widget.SeekBar(this).apply {
+            max = 600
+            progress = Prefs.terminalHeight(this@MainActivity).coerceIn(140, 600)
+        }
+
+        expSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: android.widget.SeekBar?, valProgress: Int, fromUser: Boolean) {
+                val w = valProgress.coerceAtLeast(160)
+                expTitle.text = "Explorer Width ($w dp)"
+                explorer.layoutParams = explorer.layoutParams.apply { width = dp(w) }
+            }
+            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+        })
+
+        termSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: android.widget.SeekBar?, valProgress: Int, fromUser: Boolean) {
+                val h = valProgress.coerceAtLeast(140)
+                termTitle.text = "Terminal Height ($h dp)"
+                terminal.layoutParams = terminal.layoutParams.apply { height = dp(h) }
+            }
+            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+        })
+
+        val header = TextView(this).apply {
+            text = "Resize UI Layout Panels"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Ui.STRONG)
+        }
+
+        val doneBtn = TextView(this).apply {
+            text = "Done Resizing"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Ui.contrastOn(Ui.ACCENT))
+            background = rounded(Ui.ACCENT, 8)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                val currentWidthDp = (explorer.layoutParams.width / resources.displayMetrics.density).toInt()
+                val currentHeightDp = (terminal.layoutParams.height / resources.displayMetrics.density).toInt()
+                Prefs.setExplorerWidth(this@MainActivity, currentWidthDp)
+                Prefs.setTerminalHeight(this@MainActivity, currentHeightDp)
+                dialog.dismiss()
+                Toast.makeText(this@MainActivity, "Layout dimensions saved!", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        container.addView(header, lp(MATCH, WRAP).apply { bottomMargin = dp(16) })
+        container.addView(expTitle, lp(MATCH, WRAP))
+        container.addView(expSeekBar, lp(MATCH, WRAP).apply { bottomMargin = dp(16) })
+        container.addView(termTitle, lp(MATCH, WRAP))
+        container.addView(termSeekBar, lp(MATCH, WRAP).apply { bottomMargin = dp(20) })
+        container.addView(doneBtn, lp(MATCH, WRAP))
+
+        dialog.setContentView(container)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        val dialogWidth = if (tablet) dp(460) else (resources.displayMetrics.widthPixels * 0.90).toInt()
+        dialog.show()
+        dialog.window?.setLayout(dialogWidth, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun showExtensions() {
@@ -480,6 +587,61 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------------------------------------------------------- new project
+
+    // ---------------------------------------------------------------- git
+
+    private fun showGit() {
+        drawer?.closeDrawers()
+        GitDialog(
+            this, tablet, explorer.root,
+            GitHooks(
+                openFile = { openFile(it) },
+                saveAll = { editorArea.saveAll() },
+                changed = { explorer.refresh(); editorArea.reloadFromDisk() },
+                installGit = { installGit() },
+                clone = { showClone() },
+                openFolder = { explorer.showRootMenu(window.decorView) },
+            ),
+        ).show()
+    }
+
+    private fun showClone() {
+        drawer?.closeDrawers()
+        GitCloneDialog(this, tablet) { url, dirName ->
+            val parent = projectsDir()
+            cloneRepository(url, parent)
+        }.show()
+    }
+
+    /** The clone runs in the terminal, so its progress is visible; the explorer follows the new folder. */
+    private fun cloneRepository(url: String, parent: File) {
+        val distro = Linux.ready(this)
+        if (distro == null) {
+            Toast.makeText(this, "Cloning needs the Linux environment, which has not finished installing", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!Linux.has(this, distro, Languages.GIT)) {
+            installGit()
+            return
+        }
+        val name = GitParse.cloneName(url) ?: return
+        try { GitAccount.apply(this) } catch (_: Exception) {} // the credential helper, for private repositories
+        terminal.visibility = View.VISIBLE
+        terminal.run("cd " + shellDir(parent) + " && GIT_TERMINAL_PROMPT=0 git clone " + Languages.q(url))
+        watchNewProject(File(parent, name), listOf("README.md", "readme.md", "README"))
+    }
+
+    private fun installGit() {
+        val distro = Linux.ready(this) ?: return
+        val unsupported = Linux.writeInstallScript(this, distro, listOf(Languages.GIT))
+        if (unsupported != null) {
+            Toast.makeText(this, unsupported.name + " is not supported on " + distro.name, Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Installing Git. Open the Git screen again when it finishes.", Toast.LENGTH_LONG).show()
+        terminal.visibility = View.VISIBLE
+        terminal.runAsRoot("sh /tmp/.droidcode-install && exit")
+    }
 
     private fun showNewProject() {
         drawer?.closeDrawers()
