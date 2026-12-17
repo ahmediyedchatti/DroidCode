@@ -34,13 +34,13 @@ import java.util.concurrent.TimeUnit
 class GenericLspServer(
     val langId: String,
     private val onDiagnostics: (PublishDiagnosticsParams) -> Unit = {},
-    private val onLog: (String) -> Unit = {}
+    private val onLog: (String) -> Unit = {},
 ) {
     private var server: LanguageServer? = null
     private var isInitialized = false
     private val openDocuments = HashMap<String, Int>() // URI -> version
 
-    fun isReady(): Boolean = isInitialized && server != null
+    fun isReady(): Boolean = (isInitialized && server != null)
 
     fun start(inStream: InputStream, outStream: OutputStream, workspaceDir: File): CompletableFuture<InitializeResult> {
         val client = LspClientImpl(

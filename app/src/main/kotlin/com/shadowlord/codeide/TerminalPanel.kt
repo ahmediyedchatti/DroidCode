@@ -2,9 +2,17 @@ package com.shadowlord.codeide
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.os.Build
+import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -18,7 +26,6 @@ import com.termux.view.TerminalView
 import java.io.File
 import java.util.UUID
 
-/** Tab data holding a single terminal session. */
 class TabSession(
     val id: String = UUID.randomUUID().toString(),
     var title: String,
@@ -29,11 +36,15 @@ class TabSession(
     var startedAt: Long = System.currentTimeMillis()
 )
 
-
-/** Keeps terminal sessions alive when the activity is recreated (theme change, rotation, ...). */
 object Sessions {
     val tabs = ArrayList<TabSession>()
     var activeIndex = 0
+    val activeTab: TabSession? get() = tabs.getOrNull(activeIndex) ?: tabs.firstOrNull()
+    val main: TerminalSession? get() = activeTab?.session
+    val root: Boolean get() = activeTab?.isRoot == true
+    var distro: String? = null
+    var quietRun = false
+
     fun clearAll() {
         tabs.forEach { runCatching { it.session.finishIfRunning() } }
         tabs.clear()
@@ -41,39 +52,70 @@ object Sessions {
         distro = null
         quietRun = false
     }
-
     fun count(): Int = tabs.size
-    val activeTab: TabSession?
-        get() = tabs.getOrNull(activeIndex) ?: tabs.firstOrNull()
-
-    val main: TerminalSession?
-        get() = activeTab?.session
-
-    val root: Boolean
-        get() = activeTab?.isRoot == true
-
-    /** Id of the distro [main] runs in, or null for the plain Android shell. */
-    var distro: String? = null
-    /** True when [main] is a Linux bash that has the __dc helper. */
-    var quietRun = false
 }
 
-/** Multi-tab terminal view + extra-keys row (Esc, Tab, Ctrl, Alt, arrows, symbols). */
+private class ScrollLock(private val view: TerminalView) {
+    private val topRowField = field("mTopRow")
+    private val scrollingField = field("mIsScrolling")
+    private val visibleRowsField = field("mVisibleRows")
+    private var savedTop: Int? = null
+
+    private fun field(name: String) = runCatching {
+        TerminalView::class.java.getDeclaredField(name).apply { isAccessible = true }
+    }.getOrNull()
+
+    private val available
+        get() = topRowField != null && scrollingField != null && visibleRowsField != null
+
+    private fun bottomRow(): Int? {
+        val screen = view.currentSession?.emulator?.screen ?: return null
+        val visible = visibleRowsField!!.getInt(view)
+        if (visible <= 0) return null
+        return (screen.activeRows - visible).coerceAtLeast(0)
+    }
+
+    fun afterTouch() {
+        if (!available) return
+        val bottom = bottomRow() ?: return
+        val top = topRowField!!.getInt(view)
+        val scrolledUp = top < bottom
+        scrollingField!!.setBoolean(view, scrolledUp)
+        savedTop = if (scrolledUp) top else null
+    }
+
+    fun afterOutput() {
+        if (!available) return
+        val saved = savedTop ?: return
+        val bottom = bottomRow() ?: return
+        val top = topRowField!!.getInt(view)
+        if (top >= bottom) {
+            topRowField!!.setInt(view, saved.coerceAtMost(bottom))
+            scrollingField!!.setBoolean(view, true)
+            view.invalidate()
+        } else {
+            savedTop = top
+            scrollingField!!.setBoolean(view, true)
+        }
+    }
+}
+
 class TerminalPanel(private val activity: Activity, private val home: File) : LinearLayout(activity) {
+
     private val termView = TerminalView(activity, null)
+    private val scrollLock = ScrollLock(termView)
     private val sessionClient = IdeSessionClient(activity)
     private val viewClient = IdeViewClient(termView)
 
     private val tabRow = LinearLayout(activity)
-    private val ctrlKey: TextView
-    private val altKey: TextView
+    private lateinit var ctrlKey: TextView
+    private lateinit var altKey: TextView
     private var unsubscribe: (() -> Unit)? = null
 
-    /** Called once per port when output says a server is listening, e.g. "Local: http://localhost:5173/". */
     var onServerFound: ((Int) -> Unit)? = null
-
-    /** Called after a different Linux username was chosen (it has its own home folder). */
     var onUserChanged: (() -> Unit)? = null
+    var onOpenJupyter: (() -> Unit)? = null
+
     private val announced = HashSet<Int>()
     private var scanQueued = false
     private val scan = Runnable { scanQueued = false; findServers() }
@@ -84,7 +126,6 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
 
         addView(activity.divider(), lp(MATCH, 1))
 
-        // Top bar: Scrollable horizontal tabs + Add Tab (+) button
         tabRow.orientation = LinearLayout.HORIZONTAL
         tabRow.gravity = Gravity.CENTER_VERTICAL
 
@@ -95,9 +136,7 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
 
         val addTabBtn = activity.iconButton(R.drawable.ic_close, Ui.DIM, "New Terminal") {
             newTab()
-        }.apply {
-            rotation = 45f // Turn × icon into + icon
-        }
+        }.apply { rotation = 45f }
 
         val userMenuBtn = activity.iconButton(R.drawable.ic_settings, Ui.DIM, "User Settings") {
             userMenu()
@@ -117,13 +156,44 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         termView.setTerminalViewClient(viewClient)
         termView.setTextSize((13 * resources.displayMetrics.scaledDensity).toInt())
         runCatching { Typeface.createFromAsset(activity.assets, "terminal.ttf") }
-            .onSuccess { termView.setTypeface(it) }
+            .onSuccess { face -> termView.setTypeface(face) }
         termView.isFocusable = true
         termView.isFocusableInTouchMode = true
 
-        val frame = FrameLayout(activity).apply {
+        if (Build.VERSION.SDK_INT >= 24) {
+            termView.pointerIcon = PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_TEXT)
+        }
+
+        val frame = object : FrameLayout(activity) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                val handled = super.dispatchTouchEvent(ev)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> scrollLock.afterTouch()
+                }
+                return handled
+            }
+
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (event.keyCode == KeyEvent.KEYCODE_TAB && event.isCtrlPressed) {
+                        switchTab(if (event.isShiftPressed) -1 else 1)
+                        return true
+                    }
+                    if (event.isCtrlPressed && event.isShiftPressed) {
+                        when (event.keyCode) {
+                            KeyEvent.KEYCODE_C -> { copySelection(); return true }
+                            KeyEvent.KEYCODE_V -> { pasteClipboard(); return true }
+                        }
+                    }
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }.apply {
             setPadding(dp(14), dp(2), dp(14), dp(8))
             addView(termView, FrameLayout.LayoutParams(MATCH, MATCH))
+            if (Build.VERSION.SDK_INT >= 24) {
+                pointerIcon = PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_TEXT)
+            }
         }
         addView(frame, lp(MATCH, 0, 1f))
 
@@ -134,7 +204,13 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         }
         fun addKey(v: View) { keys.addView(v, lp(WRAP, dp(40)).apply { rightMargin = dp(6) }) }
         addKey(textKey("Esc") { send("\u001b") })
-        addKey(textKey("Tab") { send("\t") })
+        addKey(textKey("Tab") {
+            if (viewClient.ctrl) {
+                viewClient.ctrl = false
+                updateModifiers()
+                switchTab(1)
+            } else send("\t")
+        })
         ctrlKey = textKey("Ctrl") { viewClient.ctrl = !viewClient.ctrl; updateModifiers() }
         altKey = textKey("Alt") { viewClient.alt = !viewClient.alt; updateModifiers() }
         addKey(ctrlKey)
@@ -145,7 +221,7 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         addKey(iconKey(R.drawable.ic_arrow_right, "Right") { send("\u001b[C") })
         for (s in listOf("/", "-", "~", "|", "$", "&", "*")) addKey(textKey(s) { send(s) })
 
-        viewClient.onModifiersChanged = { post { updateModifiers() } }
+        viewClient.onModifiersChanged = { updateModifiers() }
         val scroller = HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             setBackgroundColor(Ui.SIDE)
@@ -155,12 +231,14 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
 
         sessionClient.onOutput = {
             if (onServerFound != null && !scanQueued) { scanQueued = true; postDelayed(scan, 700) }
+            post { scrollLock.afterOutput() }
         }
-        sessionClient.onFinished = { finished ->
+        sessionClient.onFinished = { finished: TerminalSession ->
             val active = Sessions.activeTab?.session
             if (finished === active && System.currentTimeMillis() - (Sessions.activeTab?.startedAt ?: 0) > 1500) {
                 post { restartActiveTab() }
             }
+            Unit
         }
 
         attachOrStart()
@@ -202,24 +280,32 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
             else -> "sh #$count"
         }
 
-        val session = TerminalSession(command.exe, home.absolutePath, command.args, command.env, 2000, sessionClient)
+        val session: TerminalSession = try {
+            TerminalSession(command.exe, home.absolutePath, command.args, command.env, 2000, sessionClient)
+        } catch (t: Throwable) {
+            Log.e("TerminalPanel", "Failed to create terminal session, falling back to sh", t)
+            val fallback = Linux.Command(
+                shell,
+                arrayOf(shell),
+                arrayOf("TERM=xterm-256color", "HOME=${home.absolutePath}", "SHELL=$shell", "PATH=/system/bin:/system/xbin")
+            )
+            TerminalSession(fallback.exe, home.absolutePath, fallback.args, fallback.env, 2000, sessionClient)
+        }
+
+        val quiet = linux != null && distro != null && Linux.hasBash(activity, distro)
         val tab = TabSession(
-            title = title,
-            session = session,
-            isRoot = asRoot,
-            distroId = distro?.id,
-            quiet = linux != null && distro != null && Linux.hasBash(activity, distro),
+            title = title, session = session, isRoot = asRoot,
+            distroId = distro?.id, quiet = quiet,
         )
 
         Sessions.tabs.add(tab)
         Sessions.activeIndex = Sessions.tabs.lastIndex
         Sessions.distro = distro?.id
-        Sessions.quietRun = linux != null && distro != null && Linux.hasBash(activity, distro)
+        Sessions.quietRun = quiet
 
         termView.attachSession(session)
         renderTabs()
         keepAlive()
-        TerminalService.refresh(activity)
         termView.requestFocus()
         return tab
     }
@@ -240,12 +326,47 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
         if (index !in Sessions.tabs.indices) return
         val tab = Sessions.tabs.removeAt(index)
         tab.session.finishIfRunning()
-        TerminalService.refresh(activity)
-        if (Sessions.tabs.isEmpty()) {
-            newTab()
-        } else {
+
+        if (Sessions.tabs.isEmpty()) newTab()
+        else {
             Sessions.activeIndex = Sessions.activeIndex.coerceIn(0, Sessions.tabs.lastIndex)
             selectTab(Sessions.activeIndex)
+        }
+    }
+
+    fun switchTab(delta: Int) {
+        val n = Sessions.tabs.size
+        if (n <= 1) return
+        selectTab(((Sessions.activeIndex + delta) % n + n) % n)
+    }
+
+    fun renameTab(id: String, title: String) {
+        Sessions.tabs.firstOrNull { it.id == id }?.title = title
+        renderTabs()
+    }
+
+    private fun copySelection() {
+        try {
+            val selected = termView.selectedText
+            if (selected.isNullOrEmpty()) return
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            cm.setPrimaryClip(ClipData.newPlainText("DroidCode terminal", selected))
+            termView.requestFocus()
+        } catch (t: Throwable) {
+            Log.e("TerminalPanel", "copySelection failed", t)
+        }
+    }
+
+    private fun pasteClipboard() {
+        try {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount == 0) return
+            val text = clip.getItemAt(0)?.coerceToText(activity)?.toString().orEmpty()
+            if (text.isNotEmpty()) Sessions.main?.emulator?.paste(text)
+            termView.requestFocus()
+        } catch (t: Throwable) {
+            Log.e("TerminalPanel", "pasteClipboard failed", t)
         }
     }
 
@@ -281,6 +402,13 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
                     addView(closeBtn, lp(dp(20), dp(20)).apply { leftMargin = dp(4) })
                 }
                 setOnClickListener { selectTab(i) }
+                setOnGenericMotionListener { _, ev ->
+                    if (ev.action == MotionEvent.ACTION_BUTTON_PRESS &&
+                        ev.actionButton == MotionEvent.BUTTON_TERTIARY) {
+                        closeTab(i)
+                        true
+                    } else false
+                }
             }
             tabRow.addView(tabContainer, lp(WRAP, MATCH))
         }
@@ -352,36 +480,31 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
 
     private fun userMenu() {
         if (Linux.ready(activity) == null) return
-        val items = arrayOf("Open new root shell tab", "New terminal tab", "Change username")
+        val items = arrayOf("Open new root shell tab", "New terminal tab", "Open Jupyter Notebook", "Change username")
         AlertDialog.Builder(activity)
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> newTab(asRoot = true)
                     1 -> newTab(asRoot = false)
+                    2 -> onOpenJupyter?.invoke()
                     else -> askUser()
                 }
             }
             .show()
     }
 
-    /** Runs a command in a root shell tab; `exit` there returns or closes tab. */
     fun runAsRoot(command: String) {
         val current = Sessions.activeTab
-        if (current == null || !current.isRoot) {
-            newTab(asRoot = true)
-        }
+        if (current == null || !current.isRoot) newTab(asRoot = true)
         post { run(command) }
     }
 
     private fun restartActiveTab(asRoot: Boolean = false) {
         val idx = Sessions.activeIndex
-        if (idx in Sessions.tabs.indices) {
-            closeTab(idx)
-        }
+        if (idx in Sessions.tabs.indices) closeTab(idx)
         newTab(asRoot)
     }
 
-    /** Starts foreground service so Android keeps shell alive. */
     private fun keepAlive() {
         runCatching {
             ContextCompat.startForegroundService(activity, Intent(activity, TerminalService::class.java))
@@ -389,23 +512,24 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
     }
 
     private fun send(text: String) {
-        val activeSession = Sessions.main ?: return
-        val b = text.toByteArray(Charsets.UTF_8)
-        activeSession.write(b, 0, b.size)
+        try {
+            val activeSession = Sessions.main ?: return
+            val b = text.toByteArray(Charsets.UTF_8)
+            activeSession.write(b, 0, b.size)
+        } catch (t: Throwable) {
+            Log.e("TerminalPanel", "send failed", t)
+        }
     }
 
-    /** Types a command into the shell and presses Enter. */
     fun run(command: String) {
         send(command + "\n")
         termView.requestFocus()
     }
 
-    /** Runs a file without showing the command; only [title] and the output appear. */
     fun runFile(title: String, command: String) {
         val d = Linux.ready(activity)
         if (d == null || !Sessions.quietRun) {
-            run(command)
-            return
+            run(command); return
         }
         Linux.writeRunScript(activity, d, title, command)
         run("\u0015 __dc")
@@ -421,8 +545,12 @@ class TerminalPanel(private val activity: Activity, private val home: File) : Li
     }
 
     private fun updateModifiers() {
-        ctrlKey.background = activity.rounded(if (viewClient.ctrl) Ui.ACCENT else Ui.KEY, 6)
-        altKey.background = activity.rounded(if (viewClient.alt) Ui.ACCENT else Ui.KEY, 6)
+        if (::ctrlKey.isInitialized) {
+            ctrlKey.background = activity.rounded(if (viewClient.ctrl) Ui.ACCENT else Ui.KEY, 6)
+        }
+        if (::altKey.isInitialized) {
+            altKey.background = activity.rounded(if (viewClient.alt) Ui.ACCENT else Ui.KEY, 6)
+        }
     }
 
     private fun textKey(label: String, onClick: () -> Unit): TextView = TextView(activity).apply {

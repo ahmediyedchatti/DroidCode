@@ -34,7 +34,7 @@ object UniversalLspManager {
         langId: String,
         inStream: InputStream,
         outStream: OutputStream,
-        workspaceDir: File
+        workspaceDir: File,
     ) {
         stopServer(langId)
         val server = GenericLspServer(

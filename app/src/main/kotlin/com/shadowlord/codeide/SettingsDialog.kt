@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
@@ -60,9 +61,9 @@ class SettingsDialog(
             text = "📐 Edit Layout"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Ui.ACCENT)
-            background = activity.rounded(Ui.BG, 6)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setTextColor(Ui.contrastOn(Ui.ACCENT))
+            background = activity.rounded(Ui.ACCENT, 8)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener {
                 dismiss()
                 onEditLayout()
@@ -106,12 +107,10 @@ class SettingsDialog(
             "VS 2019 (Dark)" to "vs2019",
             "Eclipse (Light)" to "eclipse"
         )
-        val themeSpinner = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, themes.map { it.first })
-            val current = Prefs.theme(activity)
-            val idx = themes.indexOfFirst { it.second == current }.coerceAtLeast(0)
-            setSelection(idx)
-        }
+        val currentTheme = Prefs.theme(activity)
+        val themeIdx = themes.indexOfFirst { it.second == currentTheme }.coerceAtLeast(0)
+        val themeSpinner = createStyledSpinner(themes.map { it.first }, themeIdx)
+
         appearancePage.addView(fieldLabel("Color Theme"))
         appearancePage.addView(themeSpinner, lp(MATCH, dp(44)).apply { bottomMargin = dp(16) })
         categoryPages.add(appearancePage)
@@ -121,33 +120,28 @@ class SettingsDialog(
         val editorPage = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         editorPage.addView(sectionHeader("EDITOR CONFIGURATION"))
 
-        val fontSizeSpinner = Spinner(activity).apply {
-            val sizes = listOf("12 sp", "14 sp", "16 sp", "18 sp", "20 sp")
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, sizes)
-            val currentSize = Prefs.fontSize(activity).toInt()
-            val idx = when (currentSize) {
-                12 -> 0
-                16 -> 2
-                18 -> 3
-                20 -> 4
-                else -> 1
-            }
-            setSelection(idx)
+        val sizes = listOf("12 sp", "14 sp", "16 sp", "18 sp", "20 sp")
+        val sizeIdx = when (Prefs.fontSize(activity).toInt()) {
+            12 -> 0
+            16 -> 2
+            18 -> 3
+            20 -> 4
+            else -> 1
         }
+        val fontSizeSpinner = createStyledSpinner(sizes, sizeIdx)
+
         editorPage.addView(fieldLabel("Font Size"))
         editorPage.addView(fontSizeSpinner, lp(MATCH, dp(44)).apply { bottomMargin = dp(12) })
 
-        val tabSizeSpinner = Spinner(activity).apply {
-            val tabs = listOf("2 Spaces", "4 Spaces", "8 Spaces")
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, tabs)
-            val currentTab = Prefs.tabSize(activity)
-            val idx = when (currentTab) {
-                2 -> 0
-                8 -> 2
-                else -> 1
-            }
-            setSelection(idx)
+        val tabs = listOf("2 Spaces", "4 Spaces", "8 Spaces")
+        val currentTab = Prefs.tabSize(activity)
+        val tabIdx = when (currentTab) {
+            2 -> 0
+            8 -> 2
+            else -> 1
         }
+        val tabSizeSpinner = createStyledSpinner(tabs, tabIdx)
+
         editorPage.addView(fieldLabel("Tab Size"))
         editorPage.addView(tabSizeSpinner, lp(MATCH, dp(44)).apply { bottomMargin = dp(12) })
 
@@ -270,44 +264,50 @@ class SettingsDialog(
         val linuxPage = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         linuxPage.addView(sectionHeader("LINUX ENVIRONMENT & SHELL"))
 
-        val distros = Catalog.all.map { it.name to it.id }
-        val distroSpinner = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, distros.map { it.first })
-            val currentDistro = Prefs.distro(activity)
-            val idx = distros.indexOfFirst { it.second == currentDistro }.coerceAtLeast(0)
-            setSelection(idx)
+        val userInput = EditText(activity).apply {
+            hint = "e.g. root or username"
+            setText(Prefs.user(activity).orEmpty().ifEmpty { "root" })
+            setSingleLine()
+            setTextColor(Ui.TEXT)
+            setHintTextColor(Ui.DIM)
+            background = activity.rounded(Ui.BG, 8)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+        linuxPage.addView(fieldLabel("Linux Username"))
+        linuxPage.addView(userInput, lp(MATCH, dp(44)).apply { bottomMargin = dp(12) })
+
+        val distros = Catalog.all.map { it.name to it.id }
+        val currentDistro = Prefs.distro(activity)
+        val distroIdx = distros.indexOfFirst { it.second == currentDistro }.coerceAtLeast(0)
+        val distroSpinner = createStyledSpinner(distros.map { it.first }, distroIdx)
+
         linuxPage.addView(fieldLabel("Linux Distribution"))
         linuxPage.addView(distroSpinner, lp(MATCH, dp(44)).apply { bottomMargin = dp(12) })
 
         val shells = listOf("Bash (/bin/bash)", "Zsh (/bin/zsh)", "Fish (/usr/bin/fish)", "Sh (/bin/sh)")
-        val shellSpinner = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, shells)
-            val currentShell = Prefs.shell(activity)
-            val idx = when {
-                "zsh" in currentShell -> 1
-                "fish" in currentShell -> 2
-                "sh" in currentShell && !currentShell.contains("bash") -> 3
-                else -> 0
-            }
-            setSelection(idx)
+        val currentShell = Prefs.shell(activity)
+        val shellIdx = when {
+            "zsh" in currentShell -> 1
+            "fish" in currentShell -> 2
+            ("sh" in currentShell) && !currentShell.contains("bash") -> 3
+            else -> 0
         }
+        val shellSpinner = createStyledSpinner(shells, shellIdx)
+
         linuxPage.addView(fieldLabel("Default Terminal Shell"))
         linuxPage.addView(shellSpinner, lp(MATCH, dp(44)).apply { bottomMargin = dp(12) })
 
         val starshipPresets = listOf("Classic DroidCode", "Minimalist", "Tokyo Night", "Gruvbox", "Catppuccin")
-        val starshipSpinner = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, starshipPresets)
-            val currentPreset = Prefs.starshipPreset(activity)
-            val idx = when (currentPreset) {
-                "minimal" -> 1
-                "tokyo" -> 2
-                "gruvbox" -> 3
-                "catppuccin" -> 4
-                else -> 0
-            }
-            setSelection(idx)
+        val currentPreset = Prefs.starshipPreset(activity)
+        val presetIdx = when (currentPreset) {
+            "minimal" -> 1
+            "tokyo" -> 2
+            "gruvbox" -> 3
+            "catppuccin" -> 4
+            else -> 0
         }
+        val starshipSpinner = createStyledSpinner(starshipPresets, presetIdx)
+
         linuxPage.addView(fieldLabel("Starship Prompt Preset"))
         linuxPage.addView(starshipSpinner, lp(MATCH, dp(44)).apply { bottomMargin = dp(20) })
         categoryPages.add(linuxPage)
@@ -367,8 +367,13 @@ class SettingsDialog(
                 Prefs.setLineNumbers(activity, lineNumbersCheck.isChecked)
 
                 // Linux
+                val newUser = userInput.text.toString().trim()
+                if (newUser.isNotEmpty()) {
+                    Prefs.setUser(activity, if (newUser == "root") "" else newUser)
+                }
+
                 val selectedDistroId = distros.getOrNull(distroSpinner.selectedItemPosition)?.second
-                if (selectedDistroId != null) Prefs.setDistro(activity, selectedDistroId)
+                selectedDistroId?.let { Prefs.setDistro(activity, it) }
 
                 val selectedShell = when (shellSpinner.selectedItemPosition) {
                     1 -> "/bin/zsh"
@@ -401,6 +406,43 @@ class SettingsDialog(
         val width = if (tablet) dp(540) else (activity.resources.displayMetrics.widthPixels * 0.92).toInt()
         val height = (activity.resources.displayMetrics.heightPixels * 0.88).toInt()
         window?.setLayout(width, height)
+    }
+
+    private fun createStyledSpinner(items: List<String>, selectedIndex: Int): Spinner {
+        val spinner = Spinner(activity, Spinner.MODE_DROPDOWN).apply {
+            background = activity.card(Ui.BG, Ui.BORDER, 1, 8)
+            setPopupBackgroundDrawable(activity.card(Ui.SIDE, Ui.BORDER, 1, 12))
+        }
+
+        val adapter = object : ArrayAdapter<String>(activity, 0, items) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = (convertView as? TextView) ?: TextView(activity).apply {
+                    textSize = 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Ui.TEXT)
+                    setPadding(activity.dp(12), activity.dp(10), activity.dp(28), activity.dp(10))
+                }
+                tv.text = getItem(position)
+                return tv
+            }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = (convertView as? TextView) ?: TextView(activity).apply {
+                    textSize = 13f
+                    setTextColor(Ui.TEXT)
+                    setBackgroundResource(activity.rippleRes())
+                    setPadding(activity.dp(16), activity.dp(12), activity.dp(16), activity.dp(12))
+                }
+                tv.text = getItem(position)
+                tv.setTextColor(if (position == spinner.selectedItemPosition) Ui.ACCENT else Ui.TEXT)
+                return tv
+            }
+        }
+        spinner.adapter = adapter
+        if (selectedIndex in items.indices) {
+            spinner.setSelection(selectedIndex)
+        }
+        return spinner
     }
 
     private fun selectCategory(index: Int) {

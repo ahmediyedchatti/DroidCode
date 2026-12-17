@@ -208,10 +208,14 @@ object Linux {
         Languages.exists(rootfs(ctx, d), path) { f -> runCatching { Os.readlink(f.path) }.getOrNull() }
     }
 
+    fun installScriptPath(scriptId: String = ""): String =
+        if (scriptId.isEmpty()) "/tmp/.droidcode-install" else "/tmp/.droidcode-install-$scriptId"
+
     /** Writes the root script that installs [tools]. Returns a tool the distro cannot install, or null. */
-    fun writeInstallScript(ctx: Context, d: Distro, tools: List<Toolchain>): Toolchain? {
+    fun writeInstallScript(ctx: Context, d: Distro, tools: List<Toolchain>, scriptId: String = ""): Toolchain? {
         val steps = tools.map { it.install(d.id, d.packageManager) ?: return it }
-        File(rootfs(ctx, d), "tmp/.droidcode-install")
+        val filename = installScriptPath(scriptId).removePrefix("/")
+        File(rootfs(ctx, d), filename)
             .writeText("set -ex\nexport DEBIAN_FRONTEND=noninteractive\n" + steps.joinToString("\n") + "\n")
         return null
     }

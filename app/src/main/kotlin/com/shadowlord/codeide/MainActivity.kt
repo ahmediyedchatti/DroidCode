@@ -6,12 +6,13 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -42,6 +43,10 @@ class MainActivity : AppCompatActivity() {
     private var drawer: DrawerLayout? = null
     private val handler = Handler(Looper.getMainLooper())
 
+    private var verticalDividerView: View? = null
+    private var horizontalDividerView: View? = null
+    private var layoutBannerView: View? = null
+
     // The open folder, carried over when the screen is rebuilt (theme change, or Android restarting the app).
     private var savedRoot: String? = null
     private var savedFolders: List<String> = emptyList()
@@ -60,7 +65,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         savedRoot = savedInstanceState?.getString(STATE_ROOT)
-        savedFolders = savedInstanceState?.getStringArrayList(STATE_FOLDERS) ?: emptyList<String>()
+        savedFolders = savedInstanceState?.getStringArrayList(STATE_FOLDERS) ?: emptyList()
         Ui.apply(Extensions.findTheme(this, Prefs.theme(this)))
         styleWindow()
 
@@ -90,8 +95,16 @@ class MainActivity : AppCompatActivity() {
         outState.putStringArrayList(STATE_FOLDERS, explorer.expandedFolders())
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        (::explorer.isInitialized && AppShortcuts.handle(event, shortcuts)) || super.onKeyDown(keyCode, event)
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_TAB) {
+            if (::terminal.isInitialized) {
+                terminal.switchTab(if (event.isShiftPressed) -1 else 1)
+                return true
+            }
+        }
+        if (::explorer.isInitialized && AppShortcuts.handle(event, shortcuts)) return true
+        return super.onKeyDown(keyCode, event)
+    }
 
     override fun onPause() {
         if (::editorArea.isInitialized) editorArea.saveAll()
@@ -143,9 +156,11 @@ class MainActivity : AppCompatActivity() {
         explorer = ExplorerPanel(this, { openFile(it) }, { chooseStorage(it) })
         explorer.onNewProject = { showNewProject() }
         preview = PreviewPanel(this, sideBorder = tablet) { hidePreview() }
+        editorArea.attachPreviewTab(preview)
         terminal.onServerFound = { port -> serverFound(port) }
         // A new username has its own home folder, so open that one.
         terminal.onUserChanged = { val home = seedDemoProject(); if (explorer.root != null) explorer.setRoot(home) }
+        terminal.onOpenJupyter = { openJupyter() }
         editorArea.setHome(
             HomeView(
                 this, tablet,
@@ -212,11 +227,68 @@ class MainActivity : AppCompatActivity() {
 
         row.addView(explorer, lp(dp(Prefs.explorerWidth(this)), MATCH))
 
+        val vDivider = View(this).apply { setBackgroundColor(Ui.BORDER) }
+        verticalDividerView = vDivider
+
+        var startX = 0f
+        var startW = 0
+        vDivider.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.rawX
+                    startW = explorer.width
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - startX).toInt()
+                    val newW = (startW + dx).coerceIn(dp(120), dp(550))
+                    explorer.layoutParams = explorer.layoutParams.apply { width = newW }
+                    explorer.requestLayout()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wDp = (explorer.width / resources.displayMetrics.density).toInt()
+                    Prefs.setExplorerWidth(this@MainActivity, wDp)
+                    true
+                }
+                else -> false
+            }
+        }
+        row.addView(vDivider, lp(dp(6), MATCH))
+
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         center.addView(editorArea, lp(MATCH, 0, 1f))
+
+        val hDivider = View(this).apply { setBackgroundColor(Ui.BORDER) }
+        horizontalDividerView = hDivider
+
+        var startY = 0f
+        var startH = 0
+        hDivider.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = event.rawY
+                    startH = terminal.height
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = (startY - event.rawY).toInt()
+                    val newH = (startH + dy).coerceIn(dp(120), dp(600))
+                    terminal.layoutParams = terminal.layoutParams.apply { height = newH }
+                    terminal.requestLayout()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val hDp = (terminal.height / resources.displayMetrics.density).toInt()
+                    Prefs.setTerminalHeight(this@MainActivity, hDp)
+                    true
+                }
+                else -> false
+            }
+        }
+        center.addView(hDivider, lp(MATCH, dp(6)))
         center.addView(terminal, lp(MATCH, dp(Prefs.terminalHeight(this))))
         row.addView(center, lp(0, MATCH, 1f))
-        row.addView(preview, lp(0, MATCH, 1f)) // hidden until opened; then it shares the width with the editor
         root.addView(row, lp(MATCH, 0, 1f))
 
         // Status bar: path on the left, background task (download) at the bottom right
@@ -281,11 +353,7 @@ class MainActivity : AppCompatActivity() {
             title.text = f?.name ?: "DroidCode"
             sub.text = f?.parent ?: ""
         }
-        // The preview covers the editor while it is open; the terminal stays visible below it.
-        val stack = FrameLayout(this)
-        stack.addView(editorArea, FrameLayout.LayoutParams(MATCH, MATCH))
-        stack.addView(preview, FrameLayout.LayoutParams(MATCH, MATCH))
-        content.addView(stack, lp(MATCH, 0, 1f))
+        content.addView(editorArea, lp(MATCH, 0, 1f))
         content.addView(terminal, lp(MATCH, dp(Prefs.terminalHeight(this))))
         content.addView(
             DownloadPill(this),
@@ -363,12 +431,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPreview(url: String? = null) {
-        preview.open(url)
+        editorArea.showPreviewTab(url)
         drawer?.closeDrawers()
     }
 
     private fun hidePreview() {
-        preview.visibility = View.GONE
+        editorArea.closePreviewTab()
     }
 
     private fun togglePreview() {
@@ -389,106 +457,63 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettings() {
-        SettingsDialog(this, tablet, onEditLayout = { showLayoutResizeDialog() }) {
+        SettingsDialog(this, tablet, onEditLayout = { enterLayoutEditMode() }) {
             val themeKey = Prefs.theme(this)
             Ui.apply(Extensions.findTheme(this, themeKey))
             styleWindow()
             if (::editorArea.isInitialized) editorArea.applySettings()
-            val gitName = Prefs.gitName(this)
-            val gitEmail = Prefs.gitEmail(this)
-            if (gitName.isNotEmpty()) {
-                terminal.run("git config --global user.name " + Languages.q(gitName))
-            }
-            if (gitEmail.isNotEmpty()) {
-                terminal.run("git config --global user.email " + Languages.q(gitEmail))
-            }
         }.show()
     }
 
-    private fun showLayoutResizeDialog() {
-        val dialog = android.app.Dialog(this)
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = card(Ui.SIDE, Ui.BORDER, 1, 16)
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+    private fun enterLayoutEditMode() {
+        if (layoutBannerView != null) return
+        verticalDividerView?.setBackgroundColor(Ui.ACCENT)
+        horizontalDividerView?.setBackgroundColor(Ui.ACCENT)
+
+        val rootLayout = window.decorView.findViewById<ViewGroup>(android.R.id.content)
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Ui.ACCENT)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
         }
-        val expTitle = TextView(this).apply {
-            text = "Explorer Width (${Prefs.explorerWidth(this@MainActivity)} dp)"
+
+        val bannerText = TextView(this).apply {
+            text = "📐 RESIZING MODE — Drag blue divider lines left/right or up/down"
             textSize = 13f
-            setTextColor(Ui.TEXT)
-        }
-        val expSeekBar = android.widget.SeekBar(this).apply {
-            max = 500
-            progress = Prefs.explorerWidth(this@MainActivity).coerceIn(160, 500)
-        }
-
-        val termTitle = TextView(this).apply {
-            text = "Terminal Height (${Prefs.terminalHeight(this@MainActivity)} dp)"
-            textSize = 13f
-            setTextColor(Ui.TEXT)
-        }
-        val termSeekBar = android.widget.SeekBar(this).apply {
-            max = 600
-            progress = Prefs.terminalHeight(this@MainActivity).coerceIn(140, 600)
-        }
-
-        expSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: android.widget.SeekBar?, valProgress: Int, fromUser: Boolean) {
-                val w = valProgress.coerceAtLeast(160)
-                expTitle.text = "Explorer Width ($w dp)"
-                explorer.layoutParams = explorer.layoutParams.apply { width = dp(w) }
-            }
-            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
-        })
-
-        termSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: android.widget.SeekBar?, valProgress: Int, fromUser: Boolean) {
-                val h = valProgress.coerceAtLeast(140)
-                termTitle.text = "Terminal Height ($h dp)"
-                terminal.layoutParams = terminal.layoutParams.apply { height = dp(h) }
-            }
-            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
-        })
-
-        val header = TextView(this).apply {
-            text = "Resize UI Layout Panels"
-            textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Ui.STRONG)
+            setTextColor(Ui.contrastOn(Ui.ACCENT))
         }
 
         val doneBtn = TextView(this).apply {
-            text = "Done Resizing"
-            textSize = 14f
+            text = "Done"
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Ui.contrastOn(Ui.ACCENT))
-            background = rounded(Ui.ACCENT, 8)
-            setPadding(dp(20), dp(10), dp(20), dp(10))
-            gravity = Gravity.CENTER
+            setTextColor(Ui.ACCENT)
+            background = rounded(Color.WHITE, 6)
+            setPadding(dp(16), dp(6), dp(16), dp(6))
             setOnClickListener {
-                val currentWidthDp = (explorer.layoutParams.width / resources.displayMetrics.density).toInt()
-                val currentHeightDp = (terminal.layoutParams.height / resources.displayMetrics.density).toInt()
+                verticalDividerView?.setBackgroundColor(Ui.BORDER)
+                horizontalDividerView?.setBackgroundColor(Ui.BORDER)
+                rootLayout.removeView(banner)
+                layoutBannerView = null
+                val currentWidthDp = (explorer.width / resources.displayMetrics.density).toInt()
+                val currentHeightDp = (terminal.height / resources.displayMetrics.density).toInt()
                 Prefs.setExplorerWidth(this@MainActivity, currentWidthDp)
                 Prefs.setTerminalHeight(this@MainActivity, currentHeightDp)
-                dialog.dismiss()
                 Toast.makeText(this@MainActivity, "Layout dimensions saved!", Toast.LENGTH_SHORT).show()
             }
         }
 
-        container.addView(header, lp(MATCH, WRAP).apply { bottomMargin = dp(16) })
-        container.addView(expTitle, lp(MATCH, WRAP))
-        container.addView(expSeekBar, lp(MATCH, WRAP).apply { bottomMargin = dp(16) })
-        container.addView(termTitle, lp(MATCH, WRAP))
-        container.addView(termSeekBar, lp(MATCH, WRAP).apply { bottomMargin = dp(20) })
-        container.addView(doneBtn, lp(MATCH, WRAP))
+        banner.addView(bannerText, lp(0, WRAP, 1f))
+        banner.addView(doneBtn, lp(WRAP, WRAP))
 
-        dialog.setContentView(container)
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        val dialogWidth = if (tablet) dp(460) else (resources.displayMetrics.widthPixels * 0.90).toInt()
-        dialog.show()
-        dialog.window?.setLayout(dialogWidth, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+        val params = FrameLayout.LayoutParams(MATCH, WRAP).apply {
+            gravity = Gravity.TOP
+            setMargins(dp(16), dp(16), dp(16), 0)
+        }
+        rootLayout.addView(banner, params)
+        layoutBannerView = banner
     }
 
     private fun showExtensions() {
@@ -496,10 +521,11 @@ class MainActivity : AppCompatActivity() {
             this, tablet,
             onApplyTheme = { applyTheme(it) },
             onRunCommand = { cmd -> terminal.visibility = View.VISIBLE; terminal.run(cmd) },
-            onInstallLanguage = {
-                drawer?.closeDrawers()
+            onInstallLanguage = { packName, scriptId ->
                 terminal.visibility = View.VISIBLE
-                terminal.runAsRoot("sh /tmp/.droidcode-install && exit")
+                val tab = terminal.newTab(asRoot = true)
+                tab.title = "Install $packName"
+                terminal.runFile("Install $packName", "sh " + Linux.installScriptPath(scriptId) + " && exit")
             },
         ).show()
     }
@@ -511,6 +537,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFile(f: File) {
+        if (f.extension.equals("ipynb", true)) {
+            openJupyter(f)
+            return
+        }
         editorArea.open(f)
         drawer?.closeDrawers()
     }
@@ -586,8 +616,6 @@ class MainActivity : AppCompatActivity() {
         return if (path == old || path.startsWith("$old/")) projectsDir().path + path.removePrefix(old) else path
     }
 
-    // ---------------------------------------------------------------- new project
-
     // ---------------------------------------------------------------- git
 
     private fun showGit() {
@@ -607,7 +635,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showClone() {
         drawer?.closeDrawers()
-        GitCloneDialog(this, tablet) { url, dirName ->
+        GitCloneDialog(this, tablet) { url, _ ->
             val parent = projectsDir()
             cloneRepository(url, parent)
         }.show()
@@ -642,6 +670,48 @@ class MainActivity : AppCompatActivity() {
         terminal.visibility = View.VISIBLE
         terminal.runAsRoot("sh /tmp/.droidcode-install && exit")
     }
+
+    // ---------------------------------------------------------------- jupyter
+
+    /** Opens Jupyter in the preview, installing it first if needed. */
+    /** Opens Jupyter in the preview, installing it first if needed. */
+    private fun openJupyter(file: File? = null) {
+        val distro = Linux.ready(this)
+        if (distro == null) {
+            Toast.makeText(this, "Jupyter needs the Linux environment, which has not finished installing", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!Linux.has(this, distro, Languages.JUPYTER)) {
+            val unsupported = Linux.writeInstallScript(this, distro, listOf(Languages.JUPYTER))
+            if (unsupported != null) {
+                Toast.makeText(this, unsupported.name + " is not supported on " + distro.name, Toast.LENGTH_LONG).show()
+                return
+            }
+            Toast.makeText(this, "Installing Jupyter. Open it again when it finishes.", Toast.LENGTH_LONG).show()
+            terminal.visibility = View.VISIBLE
+            terminal.runAsRoot("sh /tmp/.droidcode-install && exit")
+            return
+        }
+        terminal.visibility = View.VISIBLE
+        Jupyter.open(terminal, jupyterPath(file)) { url ->
+            if (url != null) {
+                showPreview(url)
+            } else {
+                Toast.makeText(this, "Jupyter did not start. See the Jupyter tab in the terminal.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Path of [file] relative to the Linux home, as Jupyter expects it, or null to open its browser. */
+    private fun jupyterPath(file: File?): String? {
+        if (file == null) return null
+        val home = Linux.homeDir(this).absolutePath
+        val path = file.absolutePath
+        if (!path.startsWith(home)) return null
+        return path.removePrefix(home).trimStart('/')
+    }
+
+    // ---------------------------------------------------------------- new project
 
     private fun showNewProject() {
         drawer?.closeDrawers()
@@ -787,7 +857,7 @@ class MainActivity : AppCompatActivity() {
             val volume = pendingVolume
             pendingVolume = null
             if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-                if (volume != null) openDrivePicker(volume)
+                volume?.let { openDrivePicker(it) }
             } else {
                 Toast.makeText(this, "Storage permission denied", Toast.LENGTH_LONG).show()
             }
@@ -800,10 +870,10 @@ class MainActivity : AppCompatActivity() {
         if (demo.listFiles().isNullOrEmpty()) {
             File(demo, "HelloWorld.java").writeText(
                 "public class HelloWorld {\n" +
-                    "    public static void main(String[] args) {\n" +
-                    "        System.out.println(\"Hello from DroidCode!\");\n" +
-                    "    }\n" +
-                    "}\n",
+                        "    public static void main(String[] args) {\n" +
+                        "        System.out.println(\"Hello from DroidCode!\");\n" +
+                        "    }\n" +
+                        "}\n",
             )
             File(demo, "main.dart").writeText("void main() {\n  print('Hello from Dart!');\n}\n")
             File(demo, "README.md").writeText("# Demo project\n\nOpen a file, edit it, then press Run.\n")

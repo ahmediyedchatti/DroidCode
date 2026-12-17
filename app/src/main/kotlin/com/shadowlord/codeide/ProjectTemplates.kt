@@ -87,6 +87,46 @@ object ProjectTemplates {
 
     private fun springPackage(name: String) = name.filter { it.isLetterOrDigit() }
 
+    /** A minimal nbformat 4 notebook with a markdown cell and a code cell. */
+    private fun notebookJson(title: String): String {
+        val safe = title.replace("\\", "\\\\").replace("\"", "\\\"")
+        return """{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# $safe\n",
+    "\n",
+    "Press **Shift+Enter** to run a cell.\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "print(\"Hello from Jupyter!\")"
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
+"""
+    }
+
     val ALL: List<ProjectTemplate> = listOf(
         // ------------------------------------------------------------ Flutter
         ProjectTemplate(FLUTTER, "Flutter app", "Run main.dart to preview, pubspec.yaml to build an APK.", listOf(Languages.FLUTTER), heavy = true) { name, _ ->
@@ -131,7 +171,7 @@ object ProjectTemplates {
         ProjectTemplate(JS, "Angular", "Google's framework, written in TypeScript.", listOf(Languages.NODE), heavy = true) { name, _ ->
             ProjectPlan(
                 command = "NG_CLI_ANALYTICS=false npx --yes @angular/cli@latest new $name --defaults --skip-git " +
-                    "--style=css --ssr=false --package-manager=npm --ai-config=none",
+                        "--style=css --ssr=false --package-manager=npm --ai-config=none",
                 open = listOf("src/app/app.ts", "src/app/app.component.ts"),
             )
         },
@@ -139,11 +179,11 @@ object ProjectTemplates {
             ProjectPlan(
                 files = mapOf(
                     "package.json" to "{\n  \"name\": \"$name\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n" +
-                        "  \"scripts\": {\n    \"start\": \"node index.js\"\n  },\n" +
-                        "  \"dependencies\": {\n    \"express\": \"^5.1.0\"\n  }\n}\n",
+                            "  \"scripts\": {\n    \"start\": \"node index.js\"\n  },\n" +
+                            "  \"dependencies\": {\n    \"express\": \"^5.1.0\"\n  }\n}\n",
                     "index.js" to "const express = require(\"express\");\n\nconst app = express();\nconst port = 3000;\n\n" +
-                        "app.get(\"/\", (req, res) => {\n  res.send(\"Hello from Express!\");\n});\n\n" +
-                        "app.listen(port, () => {\n  console.log(\"Listening on http://localhost:\" + port);\n});\n",
+                            "app.get(\"/\", (req, res) => {\n  res.send(\"Hello from Express!\");\n});\n\n" +
+                            "app.listen(port, () => {\n  console.log(\"Listening on http://localhost:\" + port);\n});\n",
                     ".gitignore" to "node_modules\n",
                     "README.md" to readme(name, "Press Run. The first run installs the packages, then the server starts."),
                 ),
@@ -159,12 +199,25 @@ object ProjectTemplates {
 
         // ------------------------------------------------------------ Python
         single(PY, "Python script", "One file, run with Python.", Languages.PYTHON, "main.py", "print(\"Hello from Python!\")\n"),
+        ProjectTemplate(
+            PY, "Jupyter Notebook", "Notebook with a Python kernel. Opens in Jupyter.",
+            listOf(Languages.PYTHON, Languages.JUPYTER),
+        ) { name, _ ->
+            val nb = name + ".ipynb"
+            ProjectPlan(
+                files = mapOf(
+                    nb to notebookJson(name),
+                    "README.md" to readme(name, "Open $nb to launch Jupyter, or use the terminal menu → Open Jupyter Notebook."),
+                ),
+                open = listOf(nb),
+            )
+        },
         ProjectTemplate(PY, "Flask", "A small web app.", listOf(Languages.VENV)) { name, _ ->
             ProjectPlan(
                 files = mapOf(
                     "app.py" to "from flask import Flask\n\napp = Flask(__name__)\n\n\n@app.route(\"/\")\ndef home():\n" +
-                        "    return \"Hello from Flask!\"\n\n\nif __name__ == \"__main__\":\n" +
-                        "    app.run(host=\"127.0.0.1\", port=5000, debug=True)\n",
+                            "    return \"Hello from Flask!\"\n\n\nif __name__ == \"__main__\":\n" +
+                            "    app.run(host=\"127.0.0.1\", port=5000, debug=True)\n",
                     "requirements.txt" to "flask\n",
                     ".gitignore" to ".venv\n__pycache__\n",
                     "README.md" to readme(name, "Press Run. The first run makes a virtual environment and installs Flask."),
@@ -177,7 +230,7 @@ object ProjectTemplates {
                 files = mapOf("requirements.txt" to "django\n", ".gitignore" to ".venv\n__pycache__\ndb.sqlite3\n"),
                 // The app makes the folder, so the terminal only has to set Python up and let Django write its files.
                 command = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && " +
-                    ".venv/bin/django-admin startproject config . && touch .venv/.ready",
+                        ".venv/bin/django-admin startproject config . && touch .venv/.ready",
                 inside = true,
                 open = listOf("manage.py"),
             )
@@ -186,8 +239,8 @@ object ProjectTemplates {
             ProjectPlan(
                 files = mapOf(
                     "main.py" to "import uvicorn\nfrom fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.get(\"/\")\ndef home():\n" +
-                        "    return {\"message\": \"Hello from FastAPI!\"}\n\n\nif __name__ == \"__main__\":\n" +
-                        "    uvicorn.run(app, host=\"127.0.0.1\", port=8000)\n",
+                            "    return {\"message\": \"Hello from FastAPI!\"}\n\n\nif __name__ == \"__main__\":\n" +
+                            "    uvicorn.run(app, host=\"127.0.0.1\", port=8000)\n",
                     "requirements.txt" to "fastapi\nuvicorn\n",
                     ".gitignore" to ".venv\n__pycache__\n",
                     "README.md" to readme(name, "Press Run, then open /docs for the automatic API page."),
@@ -330,8 +383,8 @@ object ProjectTemplates {
             ProjectPlan(
                 files = mapOf(
                     "main.go" to "package main\n\nimport \"github.com/gin-gonic/gin\"\n\nfunc main() {\n" +
-                        "\tr := gin.Default()\n\tr.GET(\"/\", func(c *gin.Context) {\n\t\tc.String(200, \"Hello from Gin!\")\n\t})\n" +
-                        "\tr.Run(\"127.0.0.1:8080\")\n}\n",
+                            "\tr := gin.Default()\n\tr.GET(\"/\", func(c *gin.Context) {\n\t\tc.String(200, \"Hello from Gin!\")\n\t})\n" +
+                            "\tr.Run(\"127.0.0.1:8080\")\n}\n",
                     ".gitignore" to "$name\n",
                 ),
                 command = "go mod init $name && go mod tidy",
@@ -343,8 +396,8 @@ object ProjectTemplates {
             ProjectPlan(
                 files = mapOf(
                     "main.go" to "package main\n\nimport \"github.com/gofiber/fiber/v2\"\n\nfunc main() {\n" +
-                        "\tapp := fiber.New()\n\tapp.Get(\"/\", func(c *fiber.Ctx) error {\n\t\treturn c.SendString(\"Hello from Fiber!\")\n\t})\n" +
-                        "\tapp.Listen(\"127.0.0.1:3000\")\n}\n",
+                            "\tapp := fiber.New()\n\tapp.Get(\"/\", func(c *fiber.Ctx) error {\n\t\treturn c.SendString(\"Hello from Fiber!\")\n\t})\n" +
+                            "\tapp.Listen(\"127.0.0.1:3000\")\n}\n",
                     ".gitignore" to "$name\n",
                 ),
                 command = "go mod init $name && go mod tidy",
@@ -366,10 +419,10 @@ object ProjectTemplates {
                     name,
                     "axum = \"0.8\"\ntokio = { version = \"1\", features = [\"full\"] }\n",
                     "use axum::{routing::get, Router};\n\n#[tokio::main]\nasync fn main() {\n" +
-                        "    let app = Router::new().route(\"/\", get(|| async { \"Hello from Axum!\" }));\n" +
-                        "    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n" +
-                        "    println!(\"Listening on http://{}\", listener.local_addr().unwrap());\n" +
-                        "    axum::serve(listener, app).await.unwrap();\n}\n",
+                            "    let app = Router::new().route(\"/\", get(|| async { \"Hello from Axum!\" }));\n" +
+                            "    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n" +
+                            "    println!(\"Listening on http://{}\", listener.local_addr().unwrap());\n" +
+                            "    axum::serve(listener, app).await.unwrap();\n}\n",
                 ),
                 open = listOf("src/main.rs"),
             )
@@ -380,9 +433,9 @@ object ProjectTemplates {
                     name,
                     "actix-web = \"4\"\n",
                     "use actix_web::{get, App, HttpResponse, HttpServer, Responder};\n\n#[get(\"/\")]\nasync fn index() -> impl Responder {\n" +
-                        "    HttpResponse::Ok().body(\"Hello from Actix!\")\n}\n\n#[actix_web::main]\nasync fn main() -> std::io::Result<()> {\n" +
-                        "    println!(\"Listening on http://127.0.0.1:8080\");\n" +
-                        "    HttpServer::new(|| App::new().service(index))\n        .bind((\"127.0.0.1\", 8080))?\n        .run()\n        .await\n}\n",
+                            "    HttpResponse::Ok().body(\"Hello from Actix!\")\n}\n\n#[actix_web::main]\nasync fn main() -> std::io::Result<()> {\n" +
+                            "    println!(\"Listening on http://127.0.0.1:8080\");\n" +
+                            "    HttpServer::new(|| App::new().service(index))\n        .bind((\"127.0.0.1\", 8080))?\n        .run()\n        .await\n}\n",
                 ),
                 open = listOf("src/main.rs"),
             )

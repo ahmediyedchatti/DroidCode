@@ -45,6 +45,10 @@ class EditorArea(
     private var current: Tab? = null
     private val tabRow = LinearLayout(activity)
     private val holder = FrameLayout(activity)
+    private var previewPanelInstance: PreviewPanel? = null
+    private var previewTabContainer: LinearLayout? = null
+    private var previewIndicator: View? = null
+    private var previewLabel: TextView? = null
     private var emptyView: View = TextView(activity).apply {
         text = "Open a file from the explorer"
         gravity = Gravity.CENTER
@@ -95,6 +99,86 @@ class EditorArea(
 
     fun currentFile(): File? = current?.file
 
+    /** Attaches the PreviewPanel as a top tab inside EditorArea alongside open file tabs. */
+    fun attachPreviewTab(previewPanel: PreviewPanel) {
+        if (previewPanelInstance != null) return
+        previewPanelInstance = previewPanel
+        previewPanel.visibility = View.GONE
+        holder.addView(previewPanel, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        val indicator = View(activity)
+        previewIndicator = indicator
+        val label = TextView(activity).apply {
+            text = "🌐 Preview"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Ui.DIM)
+        }
+        previewLabel = label
+
+        val close = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(Ui.DIM)
+            contentDescription = "Close Preview"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            setOnClickListener { closePreviewTab() }
+        }
+
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(6), 0)
+            addView(label, lp(WRAP, WRAP))
+            addView(close, lp(dp(28), dp(28)).apply { leftMargin = dp(6) })
+        }
+
+        val view = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(indicator, lp(MATCH, dp(2)))
+            addView(row, lp(WRAP, 0, 1f))
+            setOnClickListener { selectPreviewTab() }
+        }
+        previewTabContainer = view
+        tabRow.addView(view, lp(WRAP, MATCH))
+    }
+
+    fun showPreviewTab(url: String? = null) {
+        val p = previewPanelInstance ?: return
+        previewTabContainer?.visibility = View.VISIBLE
+        selectPreviewTab()
+        p.open(url)
+    }
+
+    fun selectPreviewTab() {
+        current?.let { save(it) }
+        current = null
+        for (t in tabs) {
+            t.editor.visibility = View.GONE
+            t.view.setBackgroundColor(Ui.TAB_IDLE)
+            t.indicator.setBackgroundColor(Color.TRANSPARENT)
+            t.label.setTextColor(Ui.DIM)
+        }
+        emptyView.visibility = View.GONE
+        previewPanelInstance?.visibility = View.VISIBLE
+        previewTabContainer?.setBackgroundColor(Ui.BG)
+        previewIndicator?.setBackgroundColor(Ui.ACCENT)
+        previewLabel?.setTextColor(Ui.STRONG)
+        onCurrentChanged?.invoke(null)
+    }
+
+    fun closePreviewTab() {
+        previewPanelInstance?.visibility = View.GONE
+        previewTabContainer?.visibility = View.GONE
+        val next = tabs.lastOrNull()
+        if (next != null) {
+            select(next)
+        } else {
+            showHome()
+        }
+    }
+
     /** Shows the home page without closing any tab. */
     fun showHome() {
         current?.let { save(it) }
@@ -105,6 +189,10 @@ class EditorArea(
             t.indicator.setBackgroundColor(Color.TRANSPARENT)
             t.label.setTextColor(Ui.DIM)
         }
+        previewPanelInstance?.visibility = View.GONE
+        previewTabContainer?.setBackgroundColor(Ui.TAB_IDLE)
+        previewIndicator?.setBackgroundColor(Color.TRANSPARENT)
+        previewLabel?.setTextColor(Ui.DIM)
         refreshHome()
         emptyView.visibility = View.VISIBLE
         persist()

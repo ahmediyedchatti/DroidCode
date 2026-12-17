@@ -17,7 +17,7 @@ import android.widget.TextView
 class GitCloneDialog(
     private val activity: Activity,
     private val tablet: Boolean,
-    private val onClone: (url: String, dirName: String) -> Unit
+    private val onClone: (url: String, dirName: String) -> Unit,
 ) : Dialog(activity) {
 
     override fun onCreate(savedInstanceState: Bundle?) {

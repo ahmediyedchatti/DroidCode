@@ -147,7 +147,7 @@ public final class TerminalRenderer {
                         }
                         drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
                             lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                            cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                            cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor);
                     }
                     measuredWidthForRun = 0.f;
                     lastRunStyle = style;
@@ -175,7 +175,14 @@ public final class TerminalRenderer {
                 invertCursorTextColor = true;
             }
             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
-                measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor);
+
+            // Translucent blue over selected cells, so the text stays readable.
+            if (selx2 >= 0) {
+                mTextPaint.setColor(0x773B82F6);
+                canvas.drawRect(Math.max(0, selx1) * mFontWidth, heightOffset - mFontLineSpacingAndAscent + mFontAscent,
+                    Math.min(columns, selx2 + 1) * mFontWidth, heightOffset, mTextPaint);
+            }
         }
     }
 

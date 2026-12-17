@@ -21,11 +21,11 @@ class LanguagePack(val name: String, val description: String, val tools: List<To
 object Languages {
     /** Exported before every run; also added to the shell by droidcode.bashrc. */
     const val ENV = "export RUSTUP_HOME=/opt/rustup PATH=\"\$PATH:/opt/cargo/bin\" " +
-        "DOTNET_GCHeapHardLimit=1C0000000 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 " +
-        "DOTNET_CLI_USE_MSBUILD_SERVER=0 UseSharedCompilation=false"
+            "DOTNET_GCHeapHardLimit=1C0000000 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 " +
+            "DOTNET_CLI_USE_MSBUILD_SERVER=0 UseSharedCompilation=false"
 
     private fun pkg(pm: String, names: String) = when (pm) {
-        "apt" -> "apt-get update\napt-get install -y $names"
+        "apt" -> "apt-get -o DPkg::Lock::Timeout=180 update\napt-get -o DPkg::Lock::Timeout=180 install -y $names"
         "apk" -> "apk add $names"
         "pacman" -> "pacman -Sy --needed --noconfirm $names"
         "dnf" -> "dnf install -y $names"
@@ -52,7 +52,7 @@ object Languages {
     )
     val JDTLS = Toolchain("Eclipse JDT Language Server (Java LSP)", listOf("/opt/jdtls/bin/jdtls", "/opt/jdtls/plugins/org.eclipse.equinox.launcher_*.jar")) { _, pm ->
         (JAVA.install("", pm) ?: "") + "\n" + pkg(pm, "curl ca-certificates tar python3") + "\n" +
-            """rm -rf /opt/jdtls && mkdir -p /opt/jdtls
+                """rm -rf /opt/jdtls && mkdir -p /opt/jdtls
 curl -fL https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz -o /tmp/jdtls.tar.gz
 tar -xzf /tmp/jdtls.tar.gz -C /opt/jdtls
 rm /tmp/jdtls.tar.gz"""
@@ -72,6 +72,21 @@ rm /tmp/jdtls.tar.gz"""
         "Python Language Server (pylsp)", listOf("/usr/local/bin/pylsp", "/usr/bin/pylsp"),
         mapOf("apt" to "python3-lsp-server", "apk" to "py3-lsp-server", "pacman" to "python-lsp-server")
     )
+
+    /** Jupyter Notebook (which also brings JupyterLab). Needs pip; PEP 668 is bypassed with an env var. */
+    val JUPYTER = Toolchain("Jupyter Notebook", listOf("/usr/local/bin/jupyter", "/usr/bin/jupyter")) { _, pm ->
+        val deps = when (pm) {
+            "apt" -> pkg(pm, "python3 python3-pip python3-venv")
+            "apk" -> pkg(pm, "python3 py3-pip")
+            "pacman" -> pkg(pm, "python python-pip")
+            "dnf" -> pkg(pm, "python3 python3-pip")
+            "zypper" -> pkg(pm, "python3 python3-pip")
+            else -> null
+        }
+        deps?.let {
+            it + "\nPIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --no-cache-dir notebook"
+        }
+    }
 
     val CC = packages(
         "C/C++ compiler", listOf("/usr/bin/g++"),
@@ -100,7 +115,7 @@ rm /tmp/jdtls.tar.gz"""
 
     val NODE = Toolchain("Node.js", listOf("/usr/local/bin/node", "/usr/bin/node")) { _, pm ->
         if (pm == "apk") pkg(pm, "nodejs npm") else pkg(pm, "curl ca-certificates " + (if (pm == "apt") "xz-utils" else "xz")) + "\n" +
-            """base=https://nodejs.org/dist/latest-v24.x
+                """base=https://nodejs.org/dist/latest-v24.x
 curl -fsSL "${'$'}base/SHASUMS256.txt" -o /tmp/node.sums
 file=${'$'}(grep -o 'node-v[0-9.]*-linux-arm64.tar.xz' /tmp/node.sums)
 curl -fL "${'$'}base/${'$'}file" -o "/tmp/${'$'}file"
@@ -117,7 +132,7 @@ rm "/tmp/${'$'}file" /tmp/node.sums"""
     val RUST = Toolchain("Rust", listOf("/opt/cargo/bin/cargo", "/usr/bin/cargo")) { _, pm ->
         if (pm == "apk") pkg(pm, "rust cargo build-base") else
             (CC.install("", pm) ?: "") + "\n" + pkg(pm, "curl ca-certificates") + "\n" +
-                """curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+                    """curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
 RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo sh /tmp/rustup.sh -y --profile minimal --no-modify-path
 RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo /opt/cargo/bin/rustup component add rust-analyzer
 rm /tmp/rustup.sh"""
@@ -125,7 +140,7 @@ rm /tmp/rustup.sh"""
 
     val GO = Toolchain("Go", listOf("/usr/local/bin/go", "/usr/bin/go")) { _, pm ->
         if (pm == "apk") pkg(pm, "go") else pkg(pm, "curl ca-certificates") + "\n" +
-            """version=${'$'}(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n 1)
+                """version=${'$'}(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n 1)
 curl -fL "https://go.dev/dl/${'$'}version.linux-arm64.tar.gz" -o /tmp/go.tar.gz
 rm -rf /usr/local/go
 tar -xzf /tmp/go.tar.gz -C /usr/local
@@ -142,7 +157,7 @@ rm /tmp/go.tar.gz"""
             pm == "pacman" -> pkg(pm, "dotnet-sdk")
             pm == "dnf" -> pkg(pm, "dotnet-sdk-10.0")
             else -> pkg(pm, "curl ca-certificates " + (if (pm == "apt") "libicu-dev" else "libicu")) + "\n" +
-                """curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+                    """curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
 bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /opt/dotnet
 ln -sf /opt/dotnet/dotnet /usr/local/bin/dotnet
 rm /tmp/dotnet-install.sh"""
@@ -151,7 +166,7 @@ rm /tmp/dotnet-install.sh"""
 
     val DART = Toolchain("Dart", listOf("/usr/local/bin/dart", "/usr/bin/dart")) { _, pm ->
         if (pm == "apk") null else pkg(pm, "curl ca-certificates unzip") + "\n" +
-            """curl -fL https://storage.googleapis.com/dart-archive/channels/stable/release/latest/sdk/dartsdk-linux-arm64-release.zip -o /tmp/dart.zip
+                """curl -fL https://storage.googleapis.com/dart-archive/channels/stable/release/latest/sdk/dartsdk-linux-arm64-release.zip -o /tmp/dart.zip
 rm -rf /opt/dart-sdk
 unzip -q /tmp/dart.zip -d /opt
 ln -sf /opt/dart-sdk/bin/dart /usr/local/bin/dart
@@ -164,7 +179,7 @@ rm /tmp/dart.zip"""
      */
     val FLUTTER = Toolchain("Flutter", listOf("/opt/flutter/.droidcode-ready")) { _, pm ->
         if (pm == "apk") null else pkg(pm, "curl ca-certificates git unzip zip " + (if (pm == "apt") "xz-utils" else "xz")) + "\n" +
-            """rm -rf /opt/flutter
+                """rm -rf /opt/flutter
 git clone --filter=blob:none -b stable https://github.com/flutter/flutter.git /opt/flutter
 git config --system --replace-all safe.directory /opt/flutter '^/opt/flutter${'$'}'
 /opt/flutter/bin/flutter config --no-analytics --enable-web
@@ -181,9 +196,9 @@ touch /opt/flutter/.droidcode-ready"""
      */
     val ANDROID = Toolchain("Android APK tools", listOf("/opt/android-sdk/.droidcode-ready")) { _, pm ->
         if (pm != "apt") null else (ANDROID_INSTALL + "\n" +
-            "cat > /usr/local/bin/droidcode-apk <<'DROIDCODE_APK'\n" + APK_SCRIPT + "\nDROIDCODE_APK\n" +
-            "chmod 755 /usr/local/bin/droidcode-apk\n" +
-            "touch /opt/android-sdk/.droidcode-ready").replace('§', '$')
+                "cat > /usr/local/bin/droidcode-apk <<'DROIDCODE_APK'\n" + APK_SCRIPT + "\nDROIDCODE_APK\n" +
+                "chmod 755 /usr/local/bin/droidcode-apk\n" +
+                "touch /opt/android-sdk/.droidcode-ready").replace('§', '$')
     }
 
     // In the two scripts below "§" stands for "$", which Kotlin would otherwise read itself.
@@ -276,7 +291,7 @@ fi"""
             "apt" -> pkg(pm, "php-cli php-mbstring php-xml php-curl php-zip php-sqlite3 unzip curl ca-certificates git")
             "dnf" -> pkg(pm, "php-cli php-mbstring php-xml php-pdo php-pecl-zip unzip curl ca-certificates git")
             "pacman" -> pkg(pm, "php unzip curl ca-certificates git") + "\n" +
-                "sed -i -E 's/^;(extension=(iconv|zip|curl|openssl|pdo_sqlite|sqlite3|mbstring|xml|dom))/\\1/' /etc/php/php.ini"
+                    "sed -i -E 's/^;(extension=(iconv|zip|curl|openssl|pdo_sqlite|sqlite3|mbstring|xml|dom))/\\1/' /etc/php/php.ini"
             else -> null
         }
         php?.let {
@@ -302,6 +317,7 @@ rm /tmp/composer-setup.php"""
         LanguagePack("Git", "Version control, with GitHub sign-in in the Git screen", listOf(GIT)),
         LanguagePack("Java", "JDK, Maven and Java Language Server (JDT.LS)", listOf(JAVA, MAVEN, JDTLS)),
         LanguagePack("Python", "Python 3, venv and Python Language Server (pylsp)", listOf(PYTHON, VENV, PYLSP)),
+        LanguagePack("Jupyter Notebook", "Jupyter server for notebooks in the browser (very large download)", listOf(PYTHON, JUPYTER)),
         LanguagePack("JavaScript / TypeScript", "Node.js, npm and TypeScript Language Server", listOf(NODE, TSSERVER)),
         LanguagePack("C / C++", "gcc, g++, make and Clangd LSP", listOf(CC, CLANGD)),
         LanguagePack("C# / .NET", ".NET SDK", listOf(DOTNET)),
@@ -391,7 +407,7 @@ rm /tmp/composer-setup.php"""
     private fun flutter(pubspec: File): RunPlan {
         val name = Regex("(?m)^name:\\s*([a-z0-9_]+)").find(pubspec.readText())?.groupValues?.get(1) ?: "app"
         val command = "{ [ -d web ] || flutter create --platforms=web --project-name $name . ; } && " +
-            "flutter run -d web-server --web-hostname=localhost --web-port=8081"
+                "flutter run -d web-server --web-hostname=localhost --web-port=8081"
         return RunPlan(pubspec.parentFile!!, command, listOf(FLUTTER))
     }
 

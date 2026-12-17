@@ -16,8 +16,8 @@ class ExtensionsDialog(
     private val tablet: Boolean,
     private val onApplyTheme: (String) -> Unit,
     private val onRunCommand: (String) -> Unit,
-    /** Runs the install script that was just written, in the terminal. */
-    private val onInstallLanguage: () -> Unit,
+    /** Runs the install script for a language in a dedicated terminal tab. */
+    private val onInstallLanguage: (packName: String, command: String) -> Unit,
 ) {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
@@ -153,20 +153,29 @@ class ExtensionsDialog(
 
     private fun listLanguages() {
         val distro = Linux.ready(activity)
-        about.text = if (distro == null) {
-            "Languages are downloaded into Linux. Finish installing a Linux environment first."
-        } else {
-            "Downloaded into " + distro.name + ". Progress shows in the terminal; reopen this screen when it is done."
+        val hasActive = InstallingTracker.hasActiveInstallation()
+        val activePack = InstallingTracker.currentInstallingPack()
+
+        about.text = when {
+            distro == null -> "Languages are downloaded into Linux. Finish installing a Linux environment first."
+            hasActive -> "Installing $activePack in the terminal. Please wait for it to finish before starting another download."
+            else -> "Downloaded into " + distro.name + ". Progress shows in the terminal."
         }
+
         for (pack in Languages.PACKS) {
+            val isThisInstalling = InstallingTracker.isInstalling(pack.name)
             val missing = if (distro == null) pack.tools else pack.tools.filter { !Linux.has(activity, distro, it) }
             val supported = distro == null || missing.all { it.install(distro.id, distro.packageManager) != null }
+
             val label = when {
+                isThisInstalling -> "Installing…"
                 distro != null && missing.isEmpty() -> "Installed"
                 !supported -> "Unavailable"
                 else -> "Download"
             }
-            val enabled = distro != null && label == "Download"
+
+            // Only allow downloading ONE package at a time to avoid dpkg lock collisions
+            val enabled = distro != null && label == "Download" && !hasActive
 
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -188,10 +197,38 @@ class ExtensionsDialog(
             }, lp(MATCH, WRAP))
             card.addView(text, lp(0, WRAP, 1f))
 
-            val button = pill(label, enabled) { if (enabled && distro != null) confirmDownload(distro, pack, missing) }
-            button.alpha = if (enabled) 1f else 0.6f
+            val button = pill(label, enabled) {
+                if (enabled && distro != null) confirmDownload(distro, pack, missing)
+            }
+            if (isThisInstalling) {
+                button.text = "Installing…"
+                button.setTextColor(Ui.DIM)
+                button.background = activity.rounded(Ui.KEY, 8)
+                button.alpha = 0.5f
+            } else {
+                button.alpha = if (enabled) 1f else 0.5f
+            }
             card.addView(button, lp(WRAP, activity.dp(32)).apply { leftMargin = activity.dp(8) })
             list.addView(card, lp(MATCH, WRAP).apply { bottomMargin = activity.dp(8) })
+        }
+
+        if (hasActive) {
+            val resetRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, activity.dp(12), 0, activity.dp(8))
+            }
+            val resetBtn = TextView(activity).apply {
+                text = "Reset Installation Status"
+                textSize = 12f
+                setTextColor(Ui.DIM)
+                setOnClickListener {
+                    InstallingTracker.reset()
+                    refresh()
+                }
+            }
+            resetRow.addView(resetBtn, lp(WRAP, WRAP))
+            list.addView(resetRow, lp(MATCH, WRAP))
         }
     }
 
@@ -200,22 +237,21 @@ class ExtensionsDialog(
             .setTitle("Download " + pack.name + "?")
             .setMessage(
                 "Installs " + missing.joinToString { it.name } + " into " + distro.name + ". It needs internet and storage space.\n\n" +
-                    "The terminal restarts to run the install, so stop anything running there first. " +
-                    "If another download is still running, wait for it to finish.",
+                    "The terminal will run the installation. Please wait for it to complete before starting another download.",
             )
             .setPositiveButton("Download") { _, _ ->
-                val problem = runCatching { Linux.writeInstallScript(activity, distro, missing) }
-                problem.fold(
-                    onSuccess = { unsupported ->
-                        if (unsupported == null) {
-                            dialog?.dismiss()
-                            onInstallLanguage()
-                        } else {
-                            status.text = unsupported.name + " is not supported on " + distro.name
-                        }
-                    },
-                    onFailure = { status.text = "Could not start the download: " + it.message },
-                )
+                val steps = ArrayList<String>()
+                for (t in missing) {
+                    val cmd = t.install(distro.id, distro.packageManager)
+                    if (cmd == null) {
+                        status.text = t.name + " is not supported on " + distro.name
+                        return@setPositiveButton
+                    }
+                    steps += cmd
+                }
+                InstallingTracker.markInstalling(pack.name)
+                dialog?.dismiss()
+                onInstallLanguage(pack.name, steps.joinToString("\n"))
             }
             .setNegativeButton("Cancel", null)
             .show()
